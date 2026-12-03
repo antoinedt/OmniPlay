@@ -70,6 +70,9 @@ class SettingsRepository(private val context: Context) {
 
     suspend fun updateTmdbApiKey(tmdbApiKey: String) = update { it.copy(tmdbApiKey = tmdbApiKey) }
 
+    /** Everything at once (Settings → Import). */
+    suspend fun replaceAll(settings: AppSettings) = update { settings }
+
     suspend fun updateTorrentTarget(target: TransferTarget) = update { it.copy(torrentTarget = target) }
 
     suspend fun updateRemote(deviceName: String, remoteShareId: String) =

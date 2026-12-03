@@ -48,6 +48,15 @@ export async function saveResume(itemId: string, positionMs: number, durationMs:
   }
 }
 
+/** Settings → Export / Import: the saved positions as they are. */
+export function exportResume(): Record<string, Saved> {
+  return store.get("positions");
+}
+
+export function importResume(positions: Record<string, Saved>): void {
+  store.set("positions", { ...store.get("positions"), ...positions });
+}
+
 /** Everything started and not finished on this PC, newest first: the Library's "Continue watching". */
 export function listResume(): { itemId: string; positionMs: number; durationMs: number; at: number }[] {
   return Object.entries(store.get("positions"))

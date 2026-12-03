@@ -1,5 +1,6 @@
 package com.omniplay.app.ui.screens
 
+import kotlinx.coroutines.launch
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.material.icons.filled.Refresh
@@ -79,8 +80,9 @@ fun SettingsScreen(
                 }
             }
         }
-        // Logs, Update and the version: always last.
+        // Logs, Update and the version: always last (settings file just before).
         item { HorizontalDivider() }
+        item { SettingsFileRow() }
         item { VersionLine() }
     }
 }
@@ -465,6 +467,49 @@ private fun SiteDialog(existing: SiteProfile?, onSave: (SiteProfile) -> Unit, on
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }
     )
+}
+
+/**
+ * Export everything set up in the app to a file (to move to a new install or another device), or
+ * import such a file. Import restarts the app so every screen picks the settings up.
+ */
+@Composable
+private fun SettingsFileRow() {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    var message by remember { mutableStateOf<String?>(null) }
+    var imported by remember { mutableStateOf<String?>(null) }
+    val exporter = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.CreateDocument("application/json")
+    ) { uri ->
+        if (uri != null) scope.launch {
+            message = runCatching { com.omniplay.app.data.SettingsTransfer.export(context, uri) }
+                .fold({ "Settings exported. The file includes share passwords: keep it private." }, { "Export failed: ${it.message}" })
+        }
+    }
+    val importer = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) scope.launch {
+            runCatching { com.omniplay.app.data.SettingsTransfer.import(context, uri) }
+                .onSuccess { imported = it.message }
+                .onFailure { message = "Import failed: ${it.message}" }
+        }
+    }
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text("Settings", style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
+        OutlinedButton(onClick = { exporter.launch("OmniPlay settings.json") }) { Text("Export…") }
+        OutlinedButton(onClick = { importer.launch(arrayOf("application/json", "text/plain", "*/*")) }) { Text("Import…") }
+    }
+    message?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+    imported?.let { text ->
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = {},
+            title = { Text("Settings imported") },
+            text = { Text("$text\n\nOmniPlay restarts to load them.") },
+            confirmButton = { TextButton(onClick = { com.omniplay.app.data.SettingsTransfer.restart(context) }) { Text("Restart") } }
+        )
+    }
 }
 
 /** At the very bottom: Share / Clear log, Update (only when there's a newer build), the version. */

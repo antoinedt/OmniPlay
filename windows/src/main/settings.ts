@@ -64,6 +64,20 @@ export function setShowExcludedFolders(show: boolean): void {
   store.set("showExcludedFolders", show);
 }
 
+/** What Settings → Export writes (this PC's own id stays out: it identifies this device). */
+export function exportableSettings(): Partial<AppSettings> {
+  const { deviceId: _id, deviceName: _name, ...rest } = store.store;
+  return rest;
+}
+
+/** Settings → Import: replaces what the file has (this PC's id is kept). */
+export function importSettings(incoming: Partial<AppSettings>): void {
+  const { deviceId: _id, deviceName: _name, ...rest } = incoming;
+  for (const [key, value] of Object.entries(rest)) {
+    if (value !== undefined && key in defaults) store.set(key as keyof AppSettings, value as never);
+  }
+}
+
 export function updateTmdbApiKey(tmdbApiKey: string): void {
   store.set("tmdbApiKey", tmdbApiKey);
 }

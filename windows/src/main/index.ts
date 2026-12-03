@@ -4,6 +4,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { registerIpcHandlers } from "./ipc.js";
 import { registerAudioHandlers } from "./audio/audioIpc.js";
+import { registerSettingsTransfer } from "./settingsTransfer.js";
 import { scanLibraryInBackground } from "./library/libraryScan.js";
 import { checkForUpdateAtLaunch, registerUpdateHandlers } from "./update/autoUpdate.js";
 import { setWidevineStatus } from "./widevineState.js";
@@ -117,6 +118,7 @@ app.whenReady()
     handleArtworkScheme();
     registerIpcHandlers();
     registerAudioHandlers();
+    registerSettingsTransfer();
     registerUpdateHandlers();
     createWindow();
     // Refresh the library in the background: it shows what was there last time straight away

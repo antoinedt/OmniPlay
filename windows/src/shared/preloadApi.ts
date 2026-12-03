@@ -215,6 +215,10 @@ export interface PreloadApi {
   searchStations(query: string): Promise<RadioStation[]>;
   searchPodcasts(query: string): Promise<Podcast[]>;
   fetchPodcastFeed(feedUrl: string): Promise<{ podcast: Podcast; episodes: PodcastEpisode[] }>;
+  /** Settings → Export: writes everything set up (plus [local], the page's own preferences) to a file; null if cancelled. */
+  exportSettings(local: Record<string, string>): Promise<string | null>;
+  /** Settings → Import: reads such a file and applies it; [local] goes back into the page. Null if cancelled. */
+  importSettings(): Promise<{ message: string; local: Record<string, string> } | null>;
 }
 
 declare global {

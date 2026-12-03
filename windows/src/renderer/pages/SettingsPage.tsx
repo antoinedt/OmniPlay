@@ -66,6 +66,7 @@ export default function SettingsPage({
         />
       </Collapsible>
       {/* Logs, Update and the version: always last. */}
+      <SettingsFileSection />
       <VersionSection />
     </div>
   );
@@ -782,5 +783,73 @@ function ScanButton({
       </button>
       {result && <span className={failed ? "error" : "notice"}>{result}</span>}
     </>
+  );
+}
+
+/**
+ * Export everything set up in the app to a file (to move it to a new install or another device),
+ * or import such a file; the page reloads after an import so every part picks it up.
+ */
+function SettingsFileSection() {
+  const [message, setMessage] = useState<string | null>(null);
+  const [failed, setFailed] = useState(false);
+  const clean = (err: unknown) =>
+    (err as Error).message.replace(
+      /^Error invoking remote method '[^']+': (Error: )?/,
+      "",
+    );
+  async function exportFile() {
+    const local: Record<string, string> = {};
+    try {
+      for (let i = 0; i < localStorage.length; i++) {
+        const key = localStorage.key(i);
+        if (key) local[key] = localStorage.getItem(key) ?? "";
+      }
+    } catch {
+      // page preferences unavailable: the rest is still exported
+    }
+    try {
+      const path = await window.api.exportSettings(local);
+      if (path) {
+        setFailed(false);
+        setMessage(
+          `Exported to ${path}. It includes share passwords: keep it private.`,
+        );
+      }
+    } catch (err) {
+      setFailed(true);
+      setMessage(`Export failed: ${clean(err)}`);
+    }
+  }
+  async function importFile() {
+    try {
+      const result = await window.api.importSettings();
+      if (!result) return;
+      try {
+        for (const [key, value] of Object.entries(result.local))
+          localStorage.setItem(key, value);
+      } catch {
+        // page preferences not restored; the rest is
+      }
+      window.alert(`${result.message}\n\nOmniPlay reloads to use them.`);
+      window.location.reload();
+    } catch (err) {
+      setFailed(true);
+      setMessage(`Import failed: ${clean(err)}`);
+    }
+  }
+  return (
+    <section className="settings-section">
+      <div className="form-row">
+        <span className="settings-item-label">Settings</span>
+        <button className="btn" onClick={() => void exportFile()}>
+          Export…
+        </button>
+        <button className="btn" onClick={() => void importFile()}>
+          Import…
+        </button>
+      </div>
+      {message && <p className={failed ? "error" : "hint-inline"}>{message}</p>}
+    </section>
   );
 }
