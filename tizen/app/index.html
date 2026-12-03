@@ -1,0 +1,88 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>OmniPlay</title>
+  <link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+  <div id="library-view" class="view">
+    <header class="app-header">
+      <h1>OmniPlay</h1>
+      <div class="kind-tabs">
+        <button id="tab-video" class="tab active" data-kind="video">Video</button>
+        <button id="tab-audio" class="tab" data-kind="audio">Audio</button>
+        <button id="tab-tv" class="tab" data-kind="tv">TV</button>
+      </div>
+    </header>
+    <div id="status" class="status"></div>
+    <div id="grid" class="grid"></div>
+
+    <div id="tv-view" class="tv-view hidden">
+      <div id="tv-signin" class="tv-signin hidden">
+        <h2>TV provider</h2>
+        <p id="tv-signin-text">Sign in with your TV provider account to see the guide for the channels in your plan. You only need to do this once.</p>
+        <div id="tv-code" class="tv-code hidden">
+          <p>On your phone or computer, go to</p>
+          <p id="tv-code-url" class="tv-code-url"></p>
+          <p>and enter this code:</p>
+          <p id="tv-code-value" class="tv-code-value"></p>
+          <p class="tv-waiting">Waiting for you to sign in…</p>
+        </div>
+        <p id="tv-signin-error" class="tv-error"></p>
+        <button id="tv-signin-button" class="tv-button">Sign in with a code</button>
+      </div>
+      <div id="tv-guide" class="tv-guide hidden">
+        <div class="tv-bar">
+          <div id="tv-days" class="tv-days"></div>
+          <span id="tv-email" class="tv-email"></span>
+        </div>
+        <div id="tv-status" class="tv-status"></div>
+        <div id="tv-timeline" class="tv-timeline"></div>
+        <div id="tv-rows" class="tv-rows"></div>
+      </div>
+      <div id="tv-details" class="tv-details hidden">
+        <div class="tv-details-box">
+          <h2 class="tv-details-title"></h2>
+          <div class="tv-details-episode"></div>
+          <div class="tv-details-meta"></div>
+          <p class="tv-details-text"></p>
+          <button class="tv-details-watch tv-button">Watch</button>
+          <button class="tv-button">Close</button>
+        </div>
+      </div>
+      <div id="tv-player" class="tv-player hidden">
+        <video id="tv-player-video" class="tv-player-video"></video>
+        <div id="tv-player-status" class="tv-player-status"></div>
+      </div>
+    </div>
+  </div>
+
+  <div id="player-view" class="view hidden">
+    <div class="player-header">
+      <button id="back-button" class="back-button">&larr; Back</button>
+      <span id="now-playing" class="now-playing"></span>
+      <button id="subtitle-button" class="subtitle-button hidden">Subtitles: Off</button>
+    </div>
+    <video id="video-player" class="player hidden" controls></video>
+    <div id="subtitle-text" class="subtitle-text hidden"></div>
+    <audio id="audio-player" class="player hidden" controls></audio>
+    <div id="up-next" class="up-next hidden">
+      <div id="up-next-count" class="up-next-count"></div>
+      <div id="up-next-title" class="up-next-title"></div>
+      <div class="up-next-actions">
+        <button id="up-next-play" class="tv-button">Play now</button>
+        <button id="up-next-cancel" class="tv-button">Cancel</button>
+      </div>
+    </div>
+  </div>
+
+  <script src="js/titleGuess.js"></script>
+  <script src="vendor/shaka-player.compiled.js"></script>
+  <script src="js/tvProvider.js"></script>
+  <script src="js/tvPlayer.js"></script>
+  <script src="js/tvTab.js"></script>
+  <script src="js/subtitles.js"></script>
+  <script src="js/app.js"></script>
+</body>
+</html>

@@ -1,0 +1,300 @@
+package com.omniplay.app.cast
+
+import android.content.Context
+import android.net.Uri
+import android.net.nsd.NsdManager
+import android.net.nsd.NsdServiceInfo
+import android.net.wifi.WifiManager
+import com.omniplay.app.data.SettingsRepository
+import com.omniplay.app.model.MediaItem
+import com.omniplay.app.model.MediaKind
+import com.omniplay.app.model.MediaSourceType
+import com.omniplay.app.network.SmbContextFactory
+import jcifs.smb.SmbFile
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.InputStream
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+
+/** A TV the phone can cast to. */
+data class CastTarget(
+    val id: String,
+    val name: String,
+    /** "chromecast" (Google Cast) or "dlna" (e.g. a Samsung TV). */
+    val kind: String,
+    val host: String,
+    val port: Int = 8009,
+    val controlUrl: String = ""
+)
+
+data class CastUiState(
+    val deviceName: String,
+    val itemName: String,
+    /** loading / playing / paused / buffering / stopped / error */
+    val state: String,
+    val position: Double,
+    val duration: Double,
+    val error: String? = null
+)
+
+/**
+ * Casting from the phone: finds Google TV / Chromecast devices (mDNS via NsdManager) and DLNA TVs
+ * such as Samsung (SSDP), and plays library items on them. The TV streams the file from a small
+ * server in the app (MediaHttpServer); TransferService keeps the app running while that happens.
+ */
+class CastManager(private val context: Context, private val settingsRepo: SettingsRepository) {
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val server = MediaHttpServer()
+    private var player: CastPlayer? = null
+    private var token: String? = null
+    private var poll: Job? = null
+
+    private val _state = MutableStateFlow<CastUiState?>(null)
+    val state: StateFlow<CastUiState?> = _state.asStateFlow()
+
+    /** The TV picked with the Cast button: tapping an item plays it there. */
+    private val _target = MutableStateFlow<CastTarget?>(null)
+    val target: StateFlow<CastTarget?> = _target.asStateFlow()
+
+    fun isActive() = _state.value.let { it != null && it.state != "error" && it.state != "stopped" }
+
+    /** A connection opened when a Chromecast is picked, with the provider's player already running on it. */
+    @Volatile private var prepared: CastV2Session? = null
+
+    fun selectTarget(target: CastTarget?) {
+        _target.value = target
+        if (target == null) {
+            scope.launch { stop(); dropPrepared() }
+            return
+        }
+        // Like the provider app's Cast button: connect now and start the provider's player (the TV shows
+        // the provider's name), so playing a channel afterwards just hands it over.
+        if (target.kind == "chromecast") scope.launch {
+            dropPrepared()
+            runCatching { CastV2Session.connect(target.host, target.port).also { it.prepareLive() } }
+                .onSuccess { if (_target.value == target) prepared = it else runCatching { it.stop() } }
+                .onFailure { com.omniplay.app.log.AppLog.log("cast", "connecting to ${target.name} failed: ${it.message}") }
+        }
+    }
+
+    private fun dropPrepared() {
+        prepared?.let { p -> if (p !== player) runCatching { p.stop() } }
+        prepared = null
+    }
+
+    /** Google Cast and DLNA TVs on the Wi-Fi (takes ~3 s). */
+    suspend fun discover(timeoutMs: Int = 3000): List<CastTarget> = withContext(Dispatchers.IO) {
+        val wifi = context.applicationContext.getSystemService(WifiManager::class.java)
+        // Android drops multicast (SSDP / mDNS replies) unless an app holds this lock.
+        val lock = wifi?.createMulticastLock("omniplay-cast")?.apply { setReferenceCounted(false); acquire() }
+        try {
+            val cast = async { discoverCast(timeoutMs) }
+            val dlna = async { runCatching { Dlna.discover(timeoutMs) }.getOrDefault(emptyList()) }
+            (cast.await() + dlna.await().map { CastTarget("dlna:${it.id}", it.name, "dlna", it.host, controlUrl = it.controlUrl) })
+                .sortedBy { it.name.lowercase() }
+        } finally {
+            runCatching { lock?.release() }
+        }
+    }
+
+    private fun discoverCast(timeoutMs: Int): List<CastTarget> {
+        val nsd = context.getSystemService(NsdManager::class.java) ?: return emptyList()
+        val found = ConcurrentHashMap<String, NsdServiceInfo>()
+        val listener = object : NsdManager.DiscoveryListener {
+            override fun onDiscoveryStarted(serviceType: String) = Unit
+            override fun onDiscoveryStopped(serviceType: String) = Unit
+            override fun onStartDiscoveryFailed(serviceType: String, errorCode: Int) = Unit
+            override fun onStopDiscoveryFailed(serviceType: String, errorCode: Int) = Unit
+            override fun onServiceLost(serviceInfo: NsdServiceInfo) = Unit
+            override fun onServiceFound(serviceInfo: NsdServiceInfo) {
+                found[serviceInfo.serviceName] = serviceInfo
+            }
+        }
+        runCatching { nsd.discoverServices("_googlecast._tcp", NsdManager.PROTOCOL_DNS_SD, listener) }.onFailure { return emptyList() }
+        Thread.sleep(timeoutMs.toLong())
+        runCatching { nsd.stopServiceDiscovery(listener) }
+        // One resolve at a time: NsdManager refuses parallel ones on older Android versions.
+        return found.values.mapNotNull { info -> resolve(nsd, info) }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun resolve(nsd: NsdManager, info: NsdServiceInfo): CastTarget? {
+        val latch = CountDownLatch(1)
+        var resolved: NsdServiceInfo? = null
+        nsd.resolveService(info, object : NsdManager.ResolveListener {
+            override fun onResolveFailed(serviceInfo: NsdServiceInfo, errorCode: Int) = latch.countDown()
+            override fun onServiceResolved(serviceInfo: NsdServiceInfo) {
+                resolved = serviceInfo
+                latch.countDown()
+            }
+        })
+        latch.await(3, TimeUnit.SECONDS)
+        val r = resolved ?: return null
+        val host = r.host?.hostAddress ?: return null
+        val attrs = r.attributes
+        val name = attrs["fn"]?.let { String(it) } ?: r.serviceName
+        val id = attrs["id"]?.let { String(it) } ?: r.serviceName
+        return CastTarget("cast:$id", name, "chromecast", host, r.port)
+    }
+
+    private fun sourceFor(item: MediaItem): () -> MediaSource {
+        if (item.sourceType == MediaSourceType.NETWORK) {
+            return {
+                val share = kotlinx.coroutines.runBlocking { settingsRepo.shareById(item.shareId ?: "") }
+                    ?: error("The network share for this item is no longer configured.")
+                val url = SmbContextFactory.urlFor(share, item.path.removePrefix("smb://${share.id}/"))
+                val ctx = SmbContextFactory.contextFor(share)
+                val size = SmbFile(url, ctx).length()
+                object : MediaSource {
+                    override val size = size
+                    override fun open(offset: Long): InputStream = SmbFile(url, ctx).openInputStream().also { skipFully(it, offset) }
+                }
+            }
+        }
+        return {
+            val uri = Uri.parse(item.path)
+            val size = runCatching { context.contentResolver.openAssetFileDescriptor(uri, "r")?.use { it.length } }.getOrNull()
+                ?.takeIf { it > 0 } ?: item.sizeBytes
+            object : MediaSource {
+                override val size = size
+                override fun open(offset: Long): InputStream =
+                    (context.contentResolver.openInputStream(uri) ?: error("Can't open ${item.name}")).also { skipFully(it, offset) }
+            }
+        }
+    }
+
+    private fun skipFully(input: InputStream, n: Long) {
+        var left = n
+        while (left > 0) {
+            val skipped = input.skip(left)
+            if (skipped <= 0) {
+                if (input.read() == -1) return
+                left--
+            } else {
+                left -= skipped
+            }
+        }
+    }
+
+    fun cast(item: MediaItem) {
+        val target = _target.value ?: return
+        scope.launch {
+            stop(keepTarget = true)
+            // A file plays on the TV's own player, which replaces the provider's.
+            dropPrepared()
+            val title = item.title ?: item.name
+            _state.value = CastUiState(target.name, title, "loading", 0.0, 0.0)
+            try {
+                val contentType = MediaHttpServer.contentTypeFor(item.extension)
+                val published = server.publish(sourceFor(item), item.name, contentType, target.host)
+                token = published.token
+                val p: CastPlayer = if (target.kind == "chromecast") {
+                    CastV2Session.connect(target.host, target.port).also { it.load(published.url, contentType, title) }
+                } else {
+                    val kind = when (item.kind) { MediaKind.AUDIO -> "audio"; MediaKind.IMAGE -> "image"; else -> "video" }
+                    DlnaPlayer(DlnaDevice(target.id, target.name, target.host, target.controlUrl)).also { it.load(published.url, contentType, title, kind) }
+                }
+                player = p
+                com.omniplay.app.transfer.TransferService.refresh(context)
+                startPolling(p)
+            } catch (e: Exception) {
+                release()
+                _state.value = CastUiState(target.name, title, "error", 0.0, 0.0, e.message ?: "Couldn't start casting.")
+            }
+        }
+    }
+
+    /**
+     * Casts a live channel to the selected Google TV / Chromecast, via the provider's own Cast receiver
+     * (it does the Widevine playback). The TV plays the remote stream directly, so there's no local
+     * server. DLNA TVs can't do the DRM, so this needs a Google Cast target.
+     */
+    fun castLive(stream: CastLiveStream, channelName: String) {
+        val target = _target.value ?: return
+        scope.launch {
+            // The connection made when the Chromecast was picked (or the last channel's) is kept.
+            val ready = prepared?.takeIf { it.liveReady } ?: (player as? CastV2Session)?.takeIf { it.liveReady }
+            poll?.cancel()
+            if (ready == null) stop(keepTarget = true) else release()
+            _state.value = CastUiState(target.name, channelName, "loading", 0.0, 0.0)
+            if (target.kind != "chromecast") {
+                _state.value = CastUiState(target.name, channelName, "error", 0.0, 0.0, "Live channels can only be cast to a Chromecast or Google TV.")
+                return@launch
+            }
+            try {
+                val p = (ready ?: CastV2Session.connect(target.host, target.port)).also { it.loadLive(stream, channelName) }
+                player = p
+                prepared = p
+                com.omniplay.app.transfer.TransferService.refresh(context)
+                startPolling(p)
+            } catch (e: Exception) {
+                release()
+                _state.value = CastUiState(target.name, channelName, "error", 0.0, 0.0, e.message ?: "Couldn't start casting.")
+            }
+        }
+    }
+
+    /** Polls the TV once a second and mirrors its state into [_state]; stops when it reports stopped. */
+    private fun startPolling(p: CastPlayer) {
+        poll = scope.launch {
+            while (isActive) {
+                delay(1000)
+                val s = p.status() ?: continue
+                val current = _state.value ?: break
+                if (s.state == "stopped" && current.state == "loading") continue
+                _state.value = current.copy(state = s.state, position = s.position, duration = if (s.duration > 0) s.duration else current.duration)
+                if (s.state == "stopped") {
+                    release()
+                    com.omniplay.app.transfer.TransferService.refresh(context)
+                    break
+                }
+            }
+        }
+    }
+
+    fun control(action: String, value: Double = 0.0) {
+        val p = player ?: return
+        scope.launch {
+            runCatching {
+                when (action) {
+                    "play" -> p.play()
+                    "pause" -> p.pause()
+                    "seek" -> p.seek(value.coerceAtLeast(0.0))
+                }
+            }
+            if (action == "seek") _state.value = _state.value?.copy(position = value.coerceAtLeast(0.0))
+        }
+    }
+
+    fun stopCasting() {
+        scope.launch { stop(keepTarget = true) }
+    }
+
+    private suspend fun stop(keepTarget: Boolean = false) = withContext(Dispatchers.IO) {
+        poll?.cancel()
+        poll = null
+        player?.let { runCatching { it.stop() } }
+        release()
+        _state.value = null
+        if (!keepTarget) _target.value = null
+        com.omniplay.app.transfer.TransferService.refresh(context)
+    }
+
+    private fun release() {
+        player = null
+        token?.let(server::unpublish)
+        token = null
+    }
+}

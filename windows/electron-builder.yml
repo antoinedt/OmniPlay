@@ -1,0 +1,30 @@
+appId: com.omniplay.app
+productName: OmniPlay
+directories:
+  output: release
+# We ship the Castlabs "Electron for Content Security" build (Widevine for live TV). Its binary
+# isn't on electron/electron's releases, so point electron-builder's downloader at the Castlabs
+# mirror; the version (33.4.11+wvcus) and asset names match the default v{version} layout.
+electronDownload:
+  mirror: https://github.com/castlabs/electron-releases/releases/download/
+# The torrent client's native modules (utp-native, node-datachannel, bufferutil, utf-8-validate)
+# are N-API and ship prebuilt binaries for each OS, so there's nothing to recompile for Electron
+# (and recompiling node-datachannel would need CMake + a C++ toolchain).
+npmRebuild: false
+# VMP-sign the packaged app so the Castlabs Widevine CDM loads in the installed app (needs the
+# EVS_ACCOUNT_NAME / EVS_PASSWD secrets in CI; skipped, with a warning, when they're absent).
+afterPack: build/vmp-sign.cjs
+files:
+  - dist/**
+  - dist-electron/**
+  - package.json
+win:
+  target: nsis
+  # Fixed name so the download link stays the same from one build to the next.
+  artifactName: omniplay-setup.${ext}
+mac:
+  target: dmg
+  category: public.app-category.utilities
+linux:
+  target: AppImage
+  category: AudioVideo

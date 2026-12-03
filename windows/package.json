@@ -1,0 +1,43 @@
+{
+  "name": "omniplay",
+  "version": "1.0.0",
+  "description": "Cross-platform desktop app to manage a media library: local device files, local network shares, and configurable site search with seamless handoff to your default torrent app.",
+  "private": true,
+  "main": "dist-electron/main/index.js",
+  "type": "module",
+  "scripts": {
+    "dev": "concurrently -k -n VITE,ELECTRON -c blue,green \"vite\" \"npm:dev:electron\"",
+    "dev:electron": "wait-on tcp:5173 && tsc -p tsconfig.electron.json && cross-env NODE_ENV=development electron .",
+    "build": "tsc -p tsconfig.electron.json && vite build",
+    "typecheck": "tsc -p tsconfig.electron.json --noEmit && tsc -p tsconfig.json --noEmit",
+    "dist": "npm run build && electron-builder",
+    "test": "tsc -p tsconfig.electron.json && node --openssl-legacy-provider --test --test-force-exit --test-reporter=spec test/torrentManager.test.mjs test/copyManager.test.mjs test/remoteQueue.test.mjs test/ntlmv2.test.mjs test/cast.test.mjs test/tv.test.mjs test/subtitles.test.mjs"
+  },
+  "dependencies": {
+    "cheerio": "^1.0.0",
+    "electron-store": "^10.0.0",
+    "lowdb": "^7.0.1",
+    "multicast-dns": "7.2.5",
+    "parse-torrent": "11.0.19",
+    "smb2": "^0.2.11",
+    "webtorrent": "2.8.5"
+  },
+  "devDependencies": {
+    "@types/multicast-dns": "^7.2.4",
+    "@types/node": "^22.10.0",
+    "@types/react": "^18.3.12",
+    "@types/react-dom": "^18.3.1",
+    "@vitejs/plugin-react": "^4.3.4",
+    "castv2": "0.1.10",
+    "concurrently": "^9.1.0",
+    "cross-env": "^7.0.3",
+    "electron": "github:castlabs/electron-releases#v45.2.1+wvcus",
+    "electron-builder": "^25.1.8",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1",
+    "shaka-player": "4.11.2",
+    "typescript": "^5.7.2",
+    "vite": "^6.0.3",
+    "wait-on": "^8.0.1"
+  }
+}

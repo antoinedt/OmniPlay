@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<widget xmlns="http://www.w3.org/ns/widgets"
+        xmlns:tizen="http://tizen.org/ns/widgets"
+        id="https://github.com/antoinedt/OmniPlay/tizen"
+        version="1.0.0"
+        viewmodes="maximized">
+    <!-- Tizen package ids are exactly 10 letters/digits; "OmniPlayTV" is just this app's own
+         id on your TV. required_version 3.0 = Samsung TVs from 2017 on — the JS/CSS is kept
+         to what those older TV browsers support. -->
+    <tizen:application id="OmniPlayTV.OmniPlay"
+                        package="OmniPlayTV"
+                        required_version="3.0"/>
+    <name>OmniPlay</name>
+    <icon src="icon.png"/>
+    <content src="index.html"/>
+    <feature name="http://tizen.org/feature/screen.size.all"/>
+    <tizen:profile name="tv"/>
+    <access origin="https://auth.fizz.ca" subdomains="false"/>
+    <access origin="https://a2.vmedia.ca" subdomains="false"/>
+    <access origin="https://images.cdn.vmedia.ca" subdomains="false"/>
+    <!-- Live TV playback: the Widevine licence proxy, and the stream's CDN. The CDN host comes
+         back from clientStream at play time and can change, so it isn't a fixed origin; allow
+         https anywhere for the manifest/segments (only the TV tab fetches video at all). -->
+    <access origin="https://widevine-proxy.drm.technology" subdomains="false"/>
+    <access origin="*" subdomains="true"/>
+    <!-- content.read: tizen.content.find() to list video/audio the TV has already indexed.
+         externalstorage/mediastorage: walking a USB drive's folders directly when the index
+         doesn't have it. internet + the access origins below: only for the TV tab (the TV provider's
+         TV guide); the rest of the app stays local. -->
+    <tizen:privilege name="http://tizen.org/privilege/content.read"/>
+    <tizen:privilege name="http://tizen.org/privilege/internet"/>
+    <tizen:privilege name="http://tizen.org/privilege/externalstorage"/>
+    <tizen:privilege name="http://tizen.org/privilege/mediastorage"/>
+    <!-- tvinputdevice: the remote's play/pause/stop/FF/rewind keys are only delivered to the
+         app after tizen.tvinputdevice.registerKey(), which needs this. -->
+    <tizen:privilege name="http://tizen.org/privilege/tv.inputdevice"/>
+    <tizen:setting screen-orientation="landscape"
+                   context-menu="disable"
+                   background-support="disable"
+                   encryption="disable"
+                   install-location="auto"
+                   hwkey-event="enable"/>
+</widget>

@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The OmniPlay mark (folded play button), for the side menu. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="32dp" android:height="32dp"
+    android:viewportWidth="100" android:viewportHeight="100">
+    <path android:fillColor="#FFFF5A4E" android:strokeColor="#FFFF5A4E" android:strokeWidth="10" android:strokeLineJoin="round"
+        android:pathData="M24,16 L80,50 L24,50 Z"/>
+    <path android:fillColor="#FFB8352C" android:strokeColor="#FFB8352C" android:strokeWidth="10" android:strokeLineJoin="round"
+        android:pathData="M24,50 L80,50 L24,84 Z"/>
+</vector>
