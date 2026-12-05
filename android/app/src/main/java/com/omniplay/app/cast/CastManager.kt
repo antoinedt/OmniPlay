@@ -85,6 +85,23 @@ class CastManager(private val context: Context, private val settingsRepo: Settin
         scope.launch { dropPrepared() }
     }
 
+    /**
+     * Connects to the picked Google TV. If its remembered address doesn't answer (it got a new
+     * one after sleeping or a reboot), finds it on the Wi-Fi again by name and uses the new address.
+     */
+    private suspend fun connectCast(target: CastTarget): CastV2Session = try {
+        CastV2Session.connect(target.host, target.port)
+    } catch (first: Exception) {
+        val found = runCatching { discover() }.getOrDefault(emptyList())
+            .firstOrNull { it.kind == "chromecast" && (it.id == target.id || it.name == target.name) && it.host != target.host }
+            ?: throw IllegalStateException(
+                "Can't reach ${target.name}. Check it's on and on the same Wi-Fi (a VPN on this phone can block the home network).", first
+            )
+        com.omniplay.app.log.AppLog.log("cast", "${target.name} moved from ${target.host} to ${found.host}")
+        if (_target.value == target) _target.value = found
+        CastV2Session.connect(found.host, found.port)
+    }
+
     private fun dropPrepared() {
         prepared?.let { p -> if (p !== player) runCatching { p.stop() } }
         prepared = null
@@ -197,7 +214,7 @@ class CastManager(private val context: Context, private val settingsRepo: Settin
                 val published = server.publish(sourceFor(item), item.name, contentType, target.host)
                 token = published.token
                 val p: CastPlayer = if (target.kind == "chromecast") {
-                    CastV2Session.connect(target.host, target.port).also { it.load(published.url, contentType, title) }
+                    connectCast(target).also { it.load(published.url, contentType, title) }
                 } else {
                     val kind = when (item.kind) { MediaKind.AUDIO -> "audio"; MediaKind.IMAGE -> "image"; else -> "video" }
                     DlnaPlayer(DlnaDevice(target.id, target.name, target.host, target.controlUrl)).also { it.load(published.url, contentType, title, kind) }
@@ -230,7 +247,7 @@ class CastManager(private val context: Context, private val settingsRepo: Settin
                 return@launch
             }
             try {
-                val p = (ready ?: CastV2Session.connect(target.host, target.port)).also { it.loadLive(stream, channelName) }
+                val p = (ready ?: connectCast(target)).also { it.loadLive(stream, channelName) }
                 player = p
                 prepared = p
                 com.omniplay.app.transfer.TransferService.refresh(context)
