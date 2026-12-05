@@ -285,7 +285,10 @@ class CastV2Session private constructor(private val socket: SSLSocket) : CastPla
                 }
                 // Everything the TV says (but the heartbeat), for diagnosing a channel that won't start.
                 if (trace && namespace != NS_HEARTBEAT) castLog("← ${namespace.removePrefix("urn:x-cast:")}: ${redactForLog(payload)}")
-                if (namespace == NS_MEDIA && payload.optString("type") in setOf("LOAD_FAILED", "LOAD_CANCELLED", "INVALID_REQUEST")) liveOutcome = "rejected"
+                if (namespace == NS_MEDIA && payload.optString("type") in setOf("LOAD_FAILED", "LOAD_CANCELLED", "INVALID_REQUEST")) {
+                    liveOutcome = "rejected"
+                    last = CastPlayback("error", 0.0, last?.duration ?: 0.0)
+                }
                 if (namespace == NS_MEDIA && payload.optString("type") == "MEDIA_STATUS") {
                     val status = payload.optJSONArray("status")?.optJSONObject(0)
                     if (status != null) {
@@ -297,7 +300,9 @@ class CastV2Session private constructor(private val socket: SSLSocket) : CastPla
                         val duration = status.optJSONObject("media")?.optDouble("duration", Double.NaN)?.takeIf { !it.isNaN() }
                         last = CastPlayback(
                             when (status.optString("playerState")) {
-                                "PLAYING" -> "playing"; "PAUSED" -> "paused"; "BUFFERING" -> "buffering"; else -> "stopped"
+                                "PLAYING" -> "playing"; "PAUSED" -> "paused"; "BUFFERING" -> "buffering"
+                                // The TV gave up on the media (format it can't play, unreachable file…).
+                                else -> if (status.optString("idleReason") == "ERROR") "error" else "stopped"
                             },
                             status.optDouble("currentTime", 0.0),
                             duration ?: last?.duration ?: 0.0

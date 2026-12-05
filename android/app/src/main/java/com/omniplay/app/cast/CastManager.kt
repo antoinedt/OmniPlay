@@ -285,6 +285,17 @@ class CastManager(private val context: Context, private val settingsRepo: Settin
                 val current = _state.value ?: break
                 if (s.state == "stopped" && current.state == "loading") continue
                 if (s.state != current.state) log("TV says: ${s.state} at ${s.position.toInt()} s")
+                if (s.state == "error") {
+                    _state.value = current.copy(
+                        state = "error",
+                        error = "${current.deviceName} couldn't play this. Its player may not support the file's format " +
+                            "(e.g. 4K, HEVC or Dolby Vision on an older Chromecast)."
+                    )
+                    runCatching { player?.stop() }
+                    release()
+                    com.omniplay.app.transfer.TransferService.refresh(context)
+                    break
+                }
                 _state.value = current.copy(state = s.state, position = s.position, duration = if (s.duration > 0) s.duration else current.duration)
                 if (s.state == "stopped") {
                     release()
