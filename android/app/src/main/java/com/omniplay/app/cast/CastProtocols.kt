@@ -218,7 +218,12 @@ class CastV2Session private constructor(private val socket: SSLSocket) : CastPla
             // found fine on the Wi-Fi, couldn't be reached to play.
             val wifi = wifiNetwork()
             castLog("connecting to $host:$port" + (if (wifi != null) " over Wi-Fi" else ""))
-            val raw = wifi?.socketFactory?.createSocket() ?: java.net.Socket()
+            // A VPN in lockdown mode ("Block connections without VPN") doesn't let apps use the
+            // Wi-Fi directly (EPERM): then a normal connection, which that VPN may block for the
+            // home network.
+            val raw = wifi?.let { n -> runCatching { n.socketFactory.createSocket() }.onFailure {
+                castLog("can't use the Wi-Fi directly (${it.message}): a VPN on this phone in lockdown mode? Trying a normal connection")
+            }.getOrNull() } ?: java.net.Socket()
             try {
                 raw.connect(InetSocketAddress(host, port), timeoutMs)
             } catch (e: Exception) {

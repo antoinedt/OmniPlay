@@ -107,7 +107,8 @@ class CastManager(private val context: Context, private val settingsRepo: Settin
         val found = runCatching { discover() }.getOrDefault(emptyList())
             .firstOrNull { it.kind == "chromecast" && (it.id == target.id || it.name == target.name) && it.host != target.host }
             ?: throw IllegalStateException(
-                "Can't reach ${target.name}. Check it's on and on the same Wi-Fi (a VPN on this phone can block the home network).", first
+                "Can't reach ${target.name}. If it's on and on the same Wi-Fi, a VPN on this phone (e.g. ZeroTier or Tailscale set to always-on / " +
+                    "\"Block connections without VPN\") is blocking the home network: turn that option off in Settings → VPN.", first
             )
         com.omniplay.app.log.AppLog.log("cast", "${target.name} moved from ${target.host} to ${found.host}")
         if (_target.value == target) _target.value = found
