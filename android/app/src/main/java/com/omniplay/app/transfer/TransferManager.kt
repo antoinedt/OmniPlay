@@ -189,8 +189,17 @@ class TransferManager(
             refresh()
             return
         }
-        val target = TransferTarget.decode(snapshot.destination)
         val settings = settingsRepo.current()
+        // The destination chosen when it started; if that folder or share has since been removed,
+        // the current "Saving to" choice instead (so Retry works once a destination is set up).
+        val target = TransferTarget.decode(snapshot.destination).let { saved ->
+            val stillThere = when (saved.type) {
+                TransferTarget.FOLDER -> settings.localFolders.any { it.id == saved.id }
+                TransferTarget.SHARE -> settings.networkShares.any { it.id == saved.id }
+                else -> true
+            }
+            if (stillThere) saved else settings.torrentTarget
+        }
         val files = if (source.isDirectory) source.walkTopDown().filter { it.isFile }.toList() else listOf(source)
         val total = files.sumOf { it.length() }
         _deliveries.update { it + (id to Delivery(id, 0, total)) }
