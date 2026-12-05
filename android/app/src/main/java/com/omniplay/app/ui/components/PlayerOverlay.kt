@@ -89,7 +89,10 @@ fun PlayerOverlay(
     val player = remember {
         // Decoder fallback: if the preferred (usually hardware) decoder fails to start for a
         // file, try the device's other decoders before giving up.
+        // Extension renderers on: the device's own decoders first, and ffmpeg for audio none of
+        // them (or the TV/soundbar) can take, e.g. Dolby Digital Plus, DTS or TrueHD.
         val renderers = DefaultRenderersFactory(context).setEnableDecoderFallback(true)
+            .setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON)
         ExoPlayer.Builder(context, renderers)
             // Wrapped so side-loaded subtitles (file:// copies in the cache) open too, whatever
             // reads the video itself (SMB for shares).

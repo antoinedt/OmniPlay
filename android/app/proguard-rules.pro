@@ -16,6 +16,7 @@
 -keep class org.libtorrent4j.** { *; }
 # ffmpeg-kit calls back into its Java classes from native code.
 -keep class com.antonkarpenko.ffmpegkit.** { *; }
+-keep class androidx.media3.decoder.ffmpeg.** { *; }
 -dontwarn org.libtorrent4j.**
 
 # HTML parsing for search sites.

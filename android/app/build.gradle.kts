@@ -111,6 +111,9 @@ dependencies {
     implementation(libs.androidx.media3.exoplayer.dash)
     implementation(libs.androidx.media3.exoplayer.hls)
     implementation(libs.androidx.media3.ui)
+    // ffmpeg audio decoders for the player (Dolby/DTS/TrueHD on devices without them); same
+    // version as media3.
+    implementation(libs.media3.ffmpeg.decoder)
     implementation(libs.androidx.media3.common)
     implementation(libs.androidx.media3.datasource)
     // SAF folder-tree access for user-picked local folders.
