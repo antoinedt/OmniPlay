@@ -531,7 +531,18 @@ private fun VersionLine() {
     }
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         var logCleared by remember { mutableStateOf(false) }
+        var logSaved by remember { mutableStateOf<String?>(null) }
+        // Save log…: a file on this device (Downloads, or wherever is picked).
+        val saveLog = androidx.activity.compose.rememberLauncherForActivityResult(
+            androidx.activity.result.contract.ActivityResultContracts.CreateDocument("text/plain")
+        ) { uri ->
+            if (uri != null) logSaved = runCatching { com.omniplay.app.log.AppLog.saveTo(context, uri) }
+                .fold({ "Log saved." }, { "Couldn't save the log: ${it.message}" })
+        }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedButton(onClick = {
+                saveLog.launch("omniplay-log-${java.text.SimpleDateFormat("yyyy-MM-dd-HHmm", java.util.Locale.US).format(java.util.Date())}.txt")
+            }) { Text("Save log…") }
             OutlinedButton(onClick = { com.omniplay.app.log.AppLog.share(context) }) { Text("Share log") }
             OutlinedButton(onClick = { com.omniplay.app.log.AppLog.clear(); logCleared = true }) {
                 Text(if (logCleared) "Log cleared" else "Clear log")
@@ -540,6 +551,7 @@ private fun VersionLine() {
                 Text("Update")
             }
         }
+        logSaved?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
         if (status.isNotEmpty()) Text(status, style = MaterialTheme.typography.bodySmall)
         Text(
             "OmniPlay version $version",

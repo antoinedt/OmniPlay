@@ -70,19 +70,30 @@ class CastManager(private val context: Context, private val settingsRepo: Settin
 
     fun isActive() = _state.value.let { it != null && it.state != "error" && it.state != "stopped" }
 
-    /** A connection opened when a Chromecast is picked, with the provider's player already running on it. */
-    @Volatile private var prepared: CastV2Session? = null
+    /**
+     * Live channels and library files are cast separately: a channel uses its own connection to the
+     * TV, running the TV provider's player ([liveSession], kept between channels), and a file always
+     * gets a fresh connection running the TV's own player. Starting one closes the other first.
+     */
+    @Volatile private var liveSession: CastV2Session? = null
+
+    private fun log(message: String) = com.omniplay.app.log.AppLog.log("cast", message)
 
     fun selectTarget(target: CastTarget?) {
         _target.value = target
-        if (target == null) {
-            scope.launch { stop(); dropPrepared() }
-            return
+        log(if (target == null) "TV unpicked" else "picked ${target.name} (${target.kind}) at ${target.host}:${target.port}")
+        // Picking a TV starts nothing on it: each cast starts the player it needs.
+        scope.launch {
+            if (target == null) stop()
+            closeLive()
         }
-        // Picking a TV starts nothing on it: each cast starts the player it needs (the TV's own
-        // for a file, the provider's for a live channel). Starting the provider's player here got in
-        // the way of a file cast right after (it could come up mid-load and leave the cast stuck).
-        scope.launch { dropPrepared() }
+    }
+
+    /** Closes the live-channel connection (and the provider's player on the TV). */
+    private fun closeLive() {
+        val live = liveSession ?: return
+        liveSession = null
+        if (live !== player) runCatching { live.stop() }
     }
 
     /**
@@ -92,6 +103,7 @@ class CastManager(private val context: Context, private val settingsRepo: Settin
     private suspend fun connectCast(target: CastTarget): CastV2Session = try {
         CastV2Session.connect(target.host, target.port)
     } catch (first: Exception) {
+        log("${target.name} didn't answer at ${target.host}: ${first.javaClass.simpleName}: ${first.message}; looking for it again")
         val found = runCatching { discover() }.getOrDefault(emptyList())
             .firstOrNull { it.kind == "chromecast" && (it.id == target.id || it.name == target.name) && it.host != target.host }
             ?: throw IllegalStateException(
@@ -100,11 +112,6 @@ class CastManager(private val context: Context, private val settingsRepo: Settin
         com.omniplay.app.log.AppLog.log("cast", "${target.name} moved from ${target.host} to ${found.host}")
         if (_target.value == target) _target.value = found
         CastV2Session.connect(found.host, found.port)
-    }
-
-    private fun dropPrepared() {
-        prepared?.let { p -> if (p !== player) runCatching { p.stop() } }
-        prepared = null
     }
 
     /** Google Cast and DLNA TVs on the Wi-Fi (takes ~3 s). */
@@ -117,6 +124,9 @@ class CastManager(private val context: Context, private val settingsRepo: Settin
             val dlna = async { runCatching { Dlna.discover(timeoutMs) }.getOrDefault(emptyList()) }
             (cast.await() + dlna.await().map { CastTarget("dlna:${it.id}", it.name, "dlna", it.host, controlUrl = it.controlUrl) })
                 .sortedBy { it.name.lowercase() }
+                .also { list ->
+                    log("found ${list.size} TV(s)" + list.joinToString("") { "\n  ${it.name} (${it.kind}) at ${it.host}:${it.port}" })
+                }
         } finally {
             runCatching { lock?.release() }
         }
@@ -204,9 +214,10 @@ class CastManager(private val context: Context, private val settingsRepo: Settin
     fun cast(item: MediaItem) {
         val target = _target.value ?: return
         scope.launch {
+            log("cast file \"${item.name}\" (${item.sourceType}, ${item.sizeBytes} bytes) to ${target.name} at ${target.host}")
             stop(keepTarget = true)
-            // A file plays on the TV's own player, which replaces the provider's.
-            dropPrepared()
+            // A file plays on the TV's own player: the provider's player (live channel) is closed first.
+            closeLive()
             val title = item.title ?: item.name
             _state.value = CastUiState(target.name, title, "loading", 0.0, 0.0)
             try {
@@ -223,6 +234,7 @@ class CastManager(private val context: Context, private val settingsRepo: Settin
                 com.omniplay.app.transfer.TransferService.refresh(context)
                 startPolling(p)
             } catch (e: Exception) {
+                log("casting \"${item.name}\" failed:\n${com.omniplay.app.log.AppLog.stackTrace(e)}")
                 release()
                 _state.value = CastUiState(target.name, title, "error", 0.0, 0.0, e.message ?: "Couldn't start casting.")
             }
@@ -237,10 +249,13 @@ class CastManager(private val context: Context, private val settingsRepo: Settin
     fun castLive(stream: CastLiveStream, channelName: String) {
         val target = _target.value ?: return
         scope.launch {
-            // The connection made when the Chromecast was picked (or the last channel's) is kept.
-            val ready = prepared?.takeIf { it.liveReady } ?: (player as? CastV2Session)?.takeIf { it.liveReady }
+            log("cast channel \"$channelName\" to ${target.name} at ${target.host}")
+            // The last channel's connection is kept (the provider's player is still running); a
+            // file cast in progress is stopped first.
+            val ready = liveSession?.takeIf { it.liveReady }
             poll?.cancel()
-            if (ready == null) stop(keepTarget = true) else release()
+            if (player != null && player !== ready) stop(keepTarget = true) else release()
+            if (ready == null) closeLive()
             _state.value = CastUiState(target.name, channelName, "loading", 0.0, 0.0)
             if (target.kind != "chromecast") {
                 _state.value = CastUiState(target.name, channelName, "error", 0.0, 0.0, "Live channels can only be cast to a Chromecast or Google TV.")
@@ -249,10 +264,11 @@ class CastManager(private val context: Context, private val settingsRepo: Settin
             try {
                 val p = (ready ?: connectCast(target)).also { it.loadLive(stream, channelName) }
                 player = p
-                prepared = p
+                liveSession = p
                 com.omniplay.app.transfer.TransferService.refresh(context)
                 startPolling(p)
             } catch (e: Exception) {
+                log("casting channel \"$channelName\" failed:\n${com.omniplay.app.log.AppLog.stackTrace(e)}")
                 release()
                 _state.value = CastUiState(target.name, channelName, "error", 0.0, 0.0, e.message ?: "Couldn't start casting.")
             }
@@ -267,6 +283,7 @@ class CastManager(private val context: Context, private val settingsRepo: Settin
                 val s = p.status() ?: continue
                 val current = _state.value ?: break
                 if (s.state == "stopped" && current.state == "loading") continue
+                if (s.state != current.state) log("TV says: ${s.state} at ${s.position.toInt()} s")
                 _state.value = current.copy(state = s.state, position = s.position, duration = if (s.duration > 0) s.duration else current.duration)
                 if (s.state == "stopped") {
                     release()
@@ -296,6 +313,8 @@ class CastManager(private val context: Context, private val settingsRepo: Settin
     }
 
     private suspend fun stop(keepTarget: Boolean = false) = withContext(Dispatchers.IO) {
+        if (player != null) log("stopping the cast")
+        if (player === liveSession) liveSession = null
         poll?.cancel()
         poll = null
         player?.let { runCatching { it.stop() } }

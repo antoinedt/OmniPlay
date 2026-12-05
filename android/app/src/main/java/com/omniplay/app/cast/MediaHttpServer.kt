@@ -51,7 +51,9 @@ class MediaHttpServer {
         val token = UUID.randomUUID().toString()
         entries[token] = Entry(source, contentType)
         val safeName = URLEncoder.encode(name.replace(Regex("[/\\\\?#]"), "_"), "UTF-8").replace("+", "%20")
-        return Published("http://${lanAddressFor(deviceHost)}:$port/cast/$token/$safeName", token)
+        val url = "http://${lanAddressFor(deviceHost)}:$port/cast/$token/$safeName"
+        com.omniplay.app.log.AppLog.log("cast", "sharing \"$name\" ($contentType) for the TV at $url")
+        return Published(url, token)
     }
 
     fun unpublish(token: String) {
@@ -79,14 +81,21 @@ class MediaHttpServer {
         val parts = requestLine.split(" ")
         val method = parts.getOrNull(0) ?: return
         val path = parts.getOrNull(1) ?: return
+        com.omniplay.app.log.AppLog.log(
+            "cast",
+            "TV ${socket.inetAddress?.hostAddress} asks: $method ${path.substringAfterLast('/').take(60)}" +
+                (headers["range"]?.let { " range $it" } ?: "") + (headers["user-agent"]?.let { " (${it.take(60)})" } ?: "")
+        )
         val out = socket.getOutputStream()
         val token = Regex("^/cast/([0-9a-f-]{36})(/|$)").find(path)?.groupValues?.get(1)
         val entry = token?.let { entries[it] }
         if (entry == null) {
+            com.omniplay.app.log.AppLog.log("cast", "  → 404 (not shared any more)")
             respond(out, "404 Not Found", mapOf("Content-Length" to "0"))
             return
         }
         val source = runCatching { entry.source() }.getOrElse {
+            com.omniplay.app.log.AppLog.log("cast", "  → 500: couldn't open the file: ${it.javaClass.simpleName}: ${it.message}")
             respond(out, "500 Internal Server Error", mapOf("Content-Length" to "0"))
             return
         }

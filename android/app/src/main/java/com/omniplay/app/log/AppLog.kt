@@ -48,6 +48,16 @@ object AppLog {
 
     fun stackTrace(error: Throwable): String = StringWriter().also { error.printStackTrace(PrintWriter(it)) }.toString()
 
+    /** Saves the log (the previous file first, then the current one) as a file the user picked. */
+    fun saveTo(context: Context, uri: android.net.Uri) {
+        val f = file ?: return
+        val old = File(f.parentFile, "omniplay.log.old")
+        context.contentResolver.openOutputStream(uri, "wt")?.use { out ->
+            if (old.exists()) old.inputStream().use { it.copyTo(out) }
+            if (f.exists()) f.inputStream().use { it.copyTo(out) }
+        } ?: error("Couldn't write the file.")
+    }
+
     /** Opens the share sheet with the log attached (email it, save it to Drive…). */
     fun share(context: Context) {
         val f = file ?: return

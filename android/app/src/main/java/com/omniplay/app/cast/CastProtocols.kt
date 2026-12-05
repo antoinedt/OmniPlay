@@ -182,8 +182,8 @@ class CastV2Session private constructor(private val socket: SSLSocket) : CastPla
     @Volatile private var mediaSessionId: Int? = null
     @Volatile private var last: CastPlayback? = null
     @Volatile private var closed = false
-    /** Logs every message both ways (on for live channels, to see why one won't start). */
-    @Volatile private var trace = false
+    /** Logs every message both ways (every cast, to see why one won't start). */
+    @Volatile private var trace = true
     /** The player launched by [launchApp] is still up (false once the TV closes it). */
     @Volatile private var appRunning = false
 
@@ -226,8 +226,10 @@ class CastV2Session private constructor(private val socket: SSLSocket) : CastPla
                 castLog("connecting to $host:$port failed: ${e.message}")
                 throw e
             }
+            castLog("connected to $host:$port from ${raw.localAddress?.hostAddress}:${raw.localPort}")
             val socket = ssl.socketFactory.createSocket(raw, host, port, true) as SSLSocket
             socket.startHandshake()
+            castLog("secure session with the TV established")
             return CastV2Session(socket).also { it.begin() }
         }
     }
@@ -313,6 +315,7 @@ class CastV2Session private constructor(private val socket: SSLSocket) : CastPla
     /** Launches [appId] on the TV (or joins it) and connects to its media transport. */
     private fun launchApp(appId: String) {
         launchedApp = appId
+        castLog("→ LAUNCH $appId on the TV")
         val status = request(NS_RECEIVER, "receiver-0", JSONObject().put("type", "LAUNCH").put("appId", appId))
         if (status.optString("type") == "LAUNCH_ERROR") error("The TV couldn't start its player.")
         val apps: JSONArray = status.optJSONObject("status")?.optJSONArray("applications") ?: JSONArray()
@@ -339,6 +342,7 @@ class CastV2Session private constructor(private val socket: SSLSocket) : CastPla
 
     /** Starts the Default Media Receiver (or joins it) and plays [url]. */
     fun load(url: String, contentType: String, title: String) {
+        castLog("file \"$title\" ($contentType): starting the TV's own player")
         launchApp(DEFAULT_MEDIA_RECEIVER)
         val media = JSONObject().put("contentId", url).put("contentType", contentType).put("streamType", "BUFFERED")
             .put("metadata", JSONObject().put("metadataType", 0).put("title", title))
