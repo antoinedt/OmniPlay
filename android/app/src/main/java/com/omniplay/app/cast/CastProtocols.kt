@@ -90,6 +90,17 @@ fun redactForLog(json: JSONObject): String {
 
 private fun castLog(message: String) = com.omniplay.app.log.AppLog.log("cast", message)
 
+/** The phone's Wi-Fi (or Ethernet) network, null when it has none: local connections go over it directly. */
+@Suppress("DEPRECATION")
+fun wifiNetwork(): android.net.Network? {
+    val cm = com.omniplay.app.di.ServiceLocator.context.getSystemService(android.net.ConnectivityManager::class.java) ?: return null
+    return cm.allNetworks.firstOrNull { n ->
+        cm.getNetworkCapabilities(n)?.let {
+            it.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI) || it.hasTransport(android.net.NetworkCapabilities.TRANSPORT_ETHERNET)
+        } == true
+    }
+}
+
 object CastMessages {
     private fun varint(out: ByteArrayOutputStream, value: Int) {
         var v = value
@@ -202,8 +213,20 @@ class CastV2Session private constructor(private val socket: SSLSocket) : CastPla
                 override fun getAcceptedIssuers(): Array<X509Certificate> = emptyArray()
             })
             val ssl = SSLContext.getInstance("TLS").apply { init(null, trustAll, SecureRandom()) }
-            val socket = ssl.socketFactory.createSocket() as SSLSocket
-            socket.connect(InetSocketAddress(host, port), timeoutMs)
+            // Tied to the Wi-Fi network: a VPN-like tunnel on the phone (some phones have one built
+            // in) would otherwise carry the connection away from the home network, and the TV,
+            // found fine on the Wi-Fi, couldn't be reached to play.
+            val wifi = wifiNetwork()
+            castLog("connecting to $host:$port" + (if (wifi != null) " over Wi-Fi" else ""))
+            val raw = wifi?.socketFactory?.createSocket() ?: java.net.Socket()
+            try {
+                raw.connect(InetSocketAddress(host, port), timeoutMs)
+            } catch (e: Exception) {
+                runCatching { raw.close() }
+                castLog("connecting to $host:$port failed: ${e.message}")
+                throw e
+            }
+            val socket = ssl.socketFactory.createSocket(raw, host, port, true) as SSLSocket
             socket.startHandshake()
             return CastV2Session(socket).also { it.begin() }
         }
