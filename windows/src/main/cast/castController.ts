@@ -3,7 +3,7 @@ import { relPathFromMediaPath } from "../network/smbClient.js";
 import { discoverCast } from "./castDiscovery.js";
 import { CastSession, type CastLiveStream, type CastMediaStatus } from "./castv2.js";
 import { DlnaRenderer, discoverDlna } from "./dlna.js";
-import { publish, unpublish, type MediaSource } from "./mediaServer.js";
+import { publish, transcodeUrl, unpublish, type MediaSource } from "./mediaServer.js";
 
 // Casting a library item to a TV: Google TV / Chromecast over Google Cast, or a DLNA renderer such
 // as a Samsung TV. One cast at a time; the state goes to `onState` (the remote-control bar).
@@ -17,6 +17,10 @@ export class CastController {
   private poll: NodeJS.Timeout | null = null;
   private state: CastState | null = null;
   private devices = new Map<string, CastTarget>();
+  /** For an AAC-audio copy: where the current stream starts in the file, and the item's title. */
+  private transcoded: { offset: number; title: string } | null = null;
+  /** True while a seek re-loads the copy (the TV reports the old one as stopped meanwhile). */
+  private reloading = false;
 
   constructor(private settings: () => Settings, private onState: (state: CastState | null) => void) {}
 
@@ -58,8 +62,12 @@ export class CastController {
     const title = item.title || item.name;
     this.set({ deviceName: target.name, deviceKind: target.kind, itemName: title, state: "loading", position: 0, duration: item.durationSeconds ?? 0 });
     try {
-      const published = await publish(this.source(item), item.name, item.extension, target.host);
+      const published = await publish(this.source(item), item.name, item.extension, target.host, target.kind === "chromecast");
       this.token = published.token;
+      if (published.transcoded) {
+        this.transcoded = { offset: 0, title };
+        if (published.duration && this.state) this.set({ ...this.state, duration: published.duration });
+      }
       if (target.kind === "chromecast") {
         const session = await CastSession.connect(target.host, target.port);
         this.session = session;
@@ -114,8 +122,17 @@ export class CastController {
     if (!this.state) return;
     const map: Record<string, CastState["state"]> = { PLAYING: "playing", PAUSED: "paused", BUFFERING: "buffering", IDLE: "stopped" };
     const state = map[s.playerState] ?? this.state.state;
+    if (this.reloading) {
+      if (state === "stopped") return;
+      this.reloading = false;
+    }
     if (state === "stopped" && this.state.state === "loading" && !s.idleReason) return; // before the first frame
-    this.set({ ...this.state, state, position: s.currentTime, duration: s.duration ?? this.state.duration });
+    if (this.transcoded) {
+      // The TV only knows the copy, which starts at the seek point and has no fixed length.
+      this.set({ ...this.state, state, position: this.transcoded.offset + s.currentTime });
+    } else {
+      this.set({ ...this.state, state, position: s.currentTime, duration: s.duration ?? this.state.duration });
+    }
     if (state === "stopped") void this.stop(false, true);
   }
 
@@ -136,7 +153,15 @@ export class CastController {
   }
 
   async control(action: "play" | "pause" | "seek", value?: number): Promise<void> {
-    if (this.session) {
+    if (this.session && action === "seek" && this.transcoded && this.token) {
+      // The copy is made as it streams, so the TV can't jump in it: start a new one from there.
+      const url = transcodeUrl(this.token, value ?? 0);
+      if (url) {
+        this.transcoded.offset = Math.max(0, Math.floor(value ?? 0));
+        this.reloading = true;
+        await this.session.load(url, "video/mp4", this.transcoded.title).catch(() => (this.reloading = false));
+      }
+    } else if (this.session) {
       if (action === "play") this.session.play();
       else if (action === "pause") this.session.pause();
       else this.session.seek(value ?? 0);
@@ -164,6 +189,8 @@ export class CastController {
     }
     if (this.token) unpublish(this.token);
     this.token = null;
+    this.transcoded = null;
+    this.reloading = false;
     if (!keepState) this.set(null);
   }
 }

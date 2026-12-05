@@ -14,6 +14,9 @@ npmRebuild: false
 # VMP-sign the packaged app so the Castlabs Widevine CDM loads in the installed app (needs the
 # EVS_ACCOUNT_NAME / EVS_PASSWD secrets in CI; skipped, with a warning, when they're absent).
 afterPack: build/vmp-sign.cjs
+# ffmpeg (converts Dolby/DTS audio for a Chromecast) has to sit outside the app archive to run.
+asarUnpack:
+  - node_modules/ffmpeg-static/**
 files:
   - dist/**
   - dist-electron/**

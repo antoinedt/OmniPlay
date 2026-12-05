@@ -3,8 +3,10 @@ import http from "node:http";
 import { randomUUID } from "node:crypto";
 import os from "node:os";
 import type { NetworkShare } from "../../shared/types.js";
+import { log } from "../log.js";
 import { closeRawFile, openRawFile, readRawStream } from "../network/smbRawClient.js";
 import { DLNA_FEATURES, dlnaMime } from "./dlna.js";
+import { needsAudioTranscode, probe, startTranscode } from "./transcode.js";
 
 // Serves a library item to a TV on the local network (the TV fetches the video itself): a local
 // file, or a file on an SMB share relayed through the app. Supports Range requests (seeking) and
@@ -17,6 +19,20 @@ interface Entry {
   source: MediaSource;
   contentType: string;
   name: string;
+  /** Base URL (without the file name) as the TV sees it. */
+  base: string;
+  /** Set when the TV gets an ffmpeg-made copy with AAC audio instead of the file itself. */
+  transcode?: { input: string; videoCodec?: string };
+}
+
+export interface Published {
+  url: string;
+  token: string;
+  contentType: string;
+  /** True when the audio is converted on the fly (seeking then means asking for a new URL). */
+  transcoded: boolean;
+  /** Seconds, when known. */
+  duration?: number;
 }
 
 const MIME: Record<string, string> = {
@@ -51,14 +67,36 @@ async function ensureServer(): Promise<number> {
   return port;
 }
 
-/** Makes `source` available to devices on the network; returns its URL as seen from `deviceHost`. */
-export async function publish(source: MediaSource, name: string, extension: string, deviceHost: string): Promise<{ url: string; token: string; contentType: string }> {
+/**
+ * Makes `source` available to devices on the network; returns its URL as seen from `deviceHost`.
+ * With `fixAudio` (a Chromecast), a file whose audio the TV can't play (Dolby, DTS…) is served as a
+ * copy with AAC audio, made on the fly.
+ */
+export async function publish(source: MediaSource, name: string, extension: string, deviceHost: string, fixAudio = false): Promise<Published> {
   const p = await ensureServer();
   const token = randomUUID();
-  const contentType = contentTypeFor(extension);
-  entries.set(token, { source, contentType, name });
+  const base = `http://${lanAddressFor(deviceHost)}:${p}/cast/${token}`;
+  const entry: Entry = { source, contentType: contentTypeFor(extension), name, base };
+  entries.set(token, entry);
   const safeName = encodeURIComponent(name.replace(/[/\\?#]/g, "_"));
-  return { url: `http://${lanAddressFor(deviceHost)}:${p}/cast/${token}/${safeName}`, token, contentType };
+  if (fixAudio && entry.contentType.startsWith("video/")) {
+    // ffmpeg reads a share through this server (it can't open SMB itself).
+    const input = source.kind === "local" ? source.path : `http://127.0.0.1:${p}/cast/${token}/raw`;
+    const info = await probe(input);
+    log("cast", `${name}: video ${info.video ?? "?"}, audio ${info.audio ?? "?"}, ${Math.round(info.duration ?? 0)} s`);
+    if (needsAudioTranscode(info)) {
+      entry.transcode = { input, videoCodec: info.video };
+      return { url: transcodeUrl(token, 0)!, token, contentType: "video/mp4", transcoded: true, duration: info.duration };
+    }
+  }
+  return { url: `${base}/${safeName}`, token, contentType: entry.contentType, transcoded: false };
+}
+
+/** The URL of the AAC-audio copy of a published item, starting `startSeconds` in. */
+export function transcodeUrl(token: string, startSeconds: number): string | null {
+  const entry = entries.get(token);
+  if (!entry?.transcode) return null;
+  return `${entry.base}/tc/${Math.max(0, Math.floor(startSeconds))}/${encodeURIComponent(entry.name.replace(/[/\\?#]/g, "_").replace(/\.[^.]+$/, ""))}.mp4`;
 }
 
 export function unpublish(token: string): void {
@@ -77,6 +115,11 @@ async function handle(req: http.IncomingMessage, res: http.ServerResponse): Prom
   const entry = token ? entries.get(token) : undefined;
   if (!entry) {
     res.writeHead(404).end();
+    return;
+  }
+  const tc = /^\/cast\/[0-9a-f-]{36}\/tc\/(\d+)\//.exec(req.url ?? "");
+  if (tc && entry.transcode) {
+    serveTranscoded(req, res, entry.transcode, Number(tc[1]));
     return;
   }
   try {
@@ -130,6 +173,30 @@ async function handle(req: http.IncomingMessage, res: http.ServerResponse): Prom
     if (!res.headersSent) res.writeHead(500);
     res.end(String((err as Error).message ?? err));
   }
+}
+
+/** Streams ffmpeg's output: no length and no byte ranges (seeking asks for a new start time instead). */
+function serveTranscoded(req: http.IncomingMessage, res: http.ServerResponse, t: NonNullable<Entry["transcode"]>, start: number): void {
+  log("cast", `TV ${req.socket.remoteAddress} asks for the AAC copy from ${start} s (range ${req.headers.range ?? "none"})`);
+  res.writeHead(200, {
+    "Content-Type": "video/mp4",
+    "Accept-Ranges": "none",
+    "transferMode.dlna.org": "Streaming",
+    "contentFeatures.dlna.org": DLNA_FEATURES,
+    Connection: "close"
+  });
+  if (req.method === "HEAD") {
+    res.end();
+    return;
+  }
+  const ff = startTranscode(t.input, start, t.videoCodec);
+  ff.stdout.pipe(res);
+  ff.on("error", (err) => {
+    log("cast", `ffmpeg didn't start: ${err.message}`);
+    res.destroy();
+  });
+  ff.on("close", () => res.end());
+  res.on("close", () => ff.kill("SIGKILL"));
 }
 
 export function stopMediaServer(): void {
