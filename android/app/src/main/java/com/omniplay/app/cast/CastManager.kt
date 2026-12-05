@@ -108,15 +108,32 @@ class CastManager(private val context: Context, private val settingsRepo: Settin
         CastV2Session.connect(target.host, target.port)
     } catch (first: Exception) {
         log("${target.name} didn't answer at ${target.host}: ${first.javaClass.simpleName}: ${first.message}; looking for it again")
-        val found = runCatching { discover() }.getOrDefault(emptyList())
-            .firstOrNull { it.kind == "chromecast" && (it.id == target.id || it.name == target.name) && it.host != target.host }
-            ?: throw IllegalStateException(
+        val again = runCatching { discover() }.getOrDefault(emptyList())
+            .firstOrNull { it.kind == "chromecast" && (it.id == target.id || it.name == target.name) }
+        when {
+            again == null -> throw IllegalStateException(
                 "Can't reach ${target.name}. If it's on and on the same Wi-Fi, a VPN on this phone (e.g. ZeroTier or Tailscale set to always-on / " +
                     "\"Block connections without VPN\") is blocking the home network: turn that option off in Settings → VPN.", first
             )
-        com.omniplay.app.log.AppLog.log("cast", "${target.name} moved from ${target.host} to ${found.host}")
-        if (_target.value == target) _target.value = found
-        CastV2Session.connect(found.host, found.port)
+            again.host != target.host || again.port != target.port -> {
+                com.omniplay.app.log.AppLog.log("cast", "${target.name} moved from ${target.host}:${target.port} to ${again.host}:${again.port}")
+                if (_target.value == target) _target.value = again
+                CastV2Session.connect(again.host, again.port)
+            }
+            else -> {
+                // Still announced at the same address: it may be waking up. One more, longer try.
+                log("${target.name} is still announced at ${target.host}:${target.port}; trying once more")
+                try {
+                    CastV2Session.connect(target.host, target.port, timeoutMs = 15_000)
+                } catch (second: Exception) {
+                    throw IllegalStateException(
+                        "${target.name} shows up on the network but doesn't accept the cast connection. Wake the TV (or restart it), " +
+                            "and check the router doesn't isolate it from this phone (guest network, \"AP/client isolation\", or a separate IoT network).",
+                        second
+                    )
+                }
+            }
+        }
     }
 
     /** Google Cast and DLNA TVs on the Wi-Fi (takes ~3 s). */
