@@ -79,14 +79,10 @@ class CastManager(private val context: Context, private val settingsRepo: Settin
             scope.launch { stop(); dropPrepared() }
             return
         }
-        // Like the provider app's Cast button: connect now and start the provider's player (the TV shows
-        // the provider's name), so playing a channel afterwards just hands it over.
-        if (target.kind == "chromecast") scope.launch {
-            dropPrepared()
-            runCatching { CastV2Session.connect(target.host, target.port).also { it.prepareLive() } }
-                .onSuccess { if (_target.value == target) prepared = it else runCatching { it.stop() } }
-                .onFailure { com.omniplay.app.log.AppLog.log("cast", "connecting to ${target.name} failed: ${it.message}") }
-        }
+        // Picking a TV starts nothing on it: each cast starts the player it needs (the TV's own
+        // for a file, the provider's for a live channel). Starting the provider's player here got in
+        // the way of a file cast right after (it could come up mid-load and leave the cast stuck).
+        scope.launch { dropPrepared() }
     }
 
     private fun dropPrepared() {
