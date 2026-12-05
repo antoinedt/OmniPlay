@@ -14,6 +14,8 @@
 
 # Torrents: the native library calls back into these classes by name.
 -keep class org.libtorrent4j.** { *; }
+# ffmpeg-kit calls back into its Java classes from native code.
+-keep class com.antonkarpenko.ffmpegkit.** { *; }
 -dontwarn org.libtorrent4j.**
 
 # HTML parsing for search sites.

@@ -73,6 +73,8 @@ android {
             // Compress the torrent library's native code in the APK (~16 MB per CPU type
             // uncompressed); it's unpacked once at install instead.
             useLegacyPackaging = true
+            // ffmpeg also ships 32-bit x86 builds; no device here needs them.
+            excludes += "lib/x86/**"
         }
     }
 }
@@ -121,4 +123,6 @@ dependencies {
     implementation(libs.libtorrent4j.android.arm64)
     implementation(libs.libtorrent4j.android.arm)
     implementation(libs.libtorrent4j.android.x64)
+    // ffmpeg, to convert Dolby/DTS audio (which a Chromecast can't play) to AAC while casting.
+    implementation(libs.ffmpeg.kit)
 }

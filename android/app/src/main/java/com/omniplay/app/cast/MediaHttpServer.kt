@@ -25,7 +25,17 @@ interface MediaSource {
  * that stops working when casting ends. Plain Kotlin (no Android), so it's tested on a desktop JVM.
  */
 class MediaHttpServer {
-    private class Entry(val source: () -> MediaSource, val contentType: String)
+    /**
+     * Makes a copy of the item at [inputUrl] (this server's own plain address for it) that a Chromecast
+     * can play, starting [startSeconds] in, as the bytes come; closing the stream stops it.
+     */
+    fun interface Transcoder {
+        fun open(inputUrl: String, startSeconds: Int): InputStream
+    }
+
+    private class Entry(val source: () -> MediaSource, val contentType: String, val name: String, val base: String) {
+        @Volatile var transcoder: Transcoder? = null
+    }
 
     private val entries = ConcurrentHashMap<String, Entry>()
     @Volatile private var server: ServerSocket? = null
@@ -49,12 +59,28 @@ class MediaHttpServer {
     fun publish(source: () -> MediaSource, name: String, contentType: String, deviceHost: String): Published {
         val port = ensureStarted()
         val token = UUID.randomUUID().toString()
-        entries[token] = Entry(source, contentType)
-        val safeName = URLEncoder.encode(name.replace(Regex("[/\\\\?#]"), "_"), "UTF-8").replace("+", "%20")
-        val url = "http://${lanAddressFor(deviceHost)}:$port/cast/$token/$safeName"
+        val base = "http://${lanAddressFor(deviceHost)}:$port/cast/$token"
+        entries[token] = Entry(source, contentType, name, base)
+        val url = "$base/${safe(name)}"
         com.omniplay.app.log.AppLog.log("cast", "sharing \"$name\" ($contentType) for the TV at $url")
         return Published(url, token)
     }
+
+    /** This device's own address for a published item (what the transcoder reads). */
+    fun localUrl(token: String): String = "http://127.0.0.1:${server?.localPort}/cast/$token/raw"
+
+    /** From now on, [transcodeUrl] serves the item converted by [transcoder]. */
+    fun enableTranscode(token: String, transcoder: Transcoder) {
+        entries[token]?.transcoder = transcoder
+    }
+
+    /** The URL of the converted copy of a published item, starting [startSeconds] in. */
+    fun transcodeUrl(token: String, startSeconds: Int): String? {
+        val entry = entries[token]?.takeIf { it.transcoder != null } ?: return null
+        return "${entry.base}/tc/${startSeconds.coerceAtLeast(0)}/${safe(entry.name.substringBeforeLast('.'))}.mp4"
+    }
+
+    private fun safe(name: String) = URLEncoder.encode(name.replace(Regex("[/\\\\?#]"), "_"), "UTF-8").replace("+", "%20")
 
     fun unpublish(token: String) {
         entries.remove(token)
@@ -92,6 +118,12 @@ class MediaHttpServer {
         if (entry == null) {
             com.omniplay.app.log.AppLog.log("cast", "  → 404 (not shared any more)")
             respond(out, "404 Not Found", mapOf("Content-Length" to "0"))
+            return
+        }
+        val tc = Regex("^/cast/[0-9a-f-]{36}/tc/(\\d+)/").find(path)
+        val transcoder = entry.transcoder
+        if (tc != null && transcoder != null) {
+            serveTranscoded(out, method, transcoder, localUrl(token!!), tc.groupValues[1].toInt())
             return
         }
         val source = runCatching { entry.source() }.getOrElse {
@@ -136,6 +168,32 @@ class MediaHttpServer {
                 if (read == -1) break
                 out.write(buffer, 0, read)
                 remaining -= read
+            }
+            out.flush()
+        }
+    }
+
+    /** Streams the converted copy: no length and no byte ranges (seeking asks for a new start time). */
+    private fun serveTranscoded(out: OutputStream, method: String, transcoder: Transcoder, input: String, start: Int) {
+        respond(
+            out, "200 OK",
+            linkedMapOf(
+                "Content-Type" to "video/mp4", "Accept-Ranges" to "none", "transferMode.dlna.org" to "Streaming",
+                "contentFeatures.dlna.org" to Dlna.FEATURES, "Connection" to "close"
+            )
+        )
+        if (method == "HEAD") return
+        com.omniplay.app.log.AppLog.log("cast", "  → converting the audio from $start s")
+        val stream = runCatching { transcoder.open(input, start) }.getOrElse {
+            com.omniplay.app.log.AppLog.log("cast", "  couldn't start the conversion: ${it.javaClass.simpleName}: ${it.message}")
+            return
+        }
+        stream.use {
+            val buffer = ByteArray(256 * 1024)
+            while (true) {
+                val read = it.read(buffer)
+                if (read == -1) break
+                out.write(buffer, 0, read)
             }
             out.flush()
         }

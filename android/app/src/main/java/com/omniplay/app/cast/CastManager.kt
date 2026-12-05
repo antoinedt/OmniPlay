@@ -59,6 +59,10 @@ class CastManager(private val context: Context, private val settingsRepo: Settin
     private val server = MediaHttpServer()
     private var player: CastPlayer? = null
     private var token: String? = null
+    /** For an AAC-audio copy: where the current stream starts in the file, and the item's title. */
+    private var transcoded: Pair<Int, String>? = null
+    /** True while a seek re-loads the copy (the TV reports the old one as stopped meanwhile). */
+    @Volatile private var reloading = false
     private var poll: Job? = null
 
     private val _state = MutableStateFlow<CastUiState?>(null)
@@ -225,8 +229,22 @@ class CastManager(private val context: Context, private val settingsRepo: Settin
                 val contentType = MediaHttpServer.contentTypeFor(item.extension)
                 val published = server.publish(sourceFor(item), item.name, contentType, target.host)
                 token = published.token
+                var url = published.url
+                var type = contentType
+                if (target.kind == "chromecast" && contentType.startsWith("video/")) {
+                    // A Chromecast can't play Dolby/DTS audio itself: it gets a copy with AAC audio.
+                    val info = withContext(Dispatchers.IO) { AudioTranscoder.probe(server.localUrl(published.token)) }
+                    log("\"${item.name}\": video ${info.video ?: "?"}, audio ${info.audio ?: "?"}, ${info.duration?.toInt() ?: "?"} s")
+                    if (AudioTranscoder.needsTranscode(info)) {
+                        server.enableTranscode(published.token, AudioTranscoder.transcoder(context, info.video))
+                        url = server.transcodeUrl(published.token, 0)!!
+                        type = "video/mp4"
+                        transcoded = 0 to title
+                        info.duration?.let { d -> _state.value = _state.value?.copy(duration = d) }
+                    }
+                }
                 val p: CastPlayer = if (target.kind == "chromecast") {
-                    connectCast(target).also { it.load(published.url, contentType, title) }
+                    connectCast(target).also { it.load(url, type, title) }
                 } else {
                     val kind = when (item.kind) { MediaKind.AUDIO -> "audio"; MediaKind.IMAGE -> "image"; else -> "video" }
                     DlnaPlayer(DlnaDevice(target.id, target.name, target.host, target.controlUrl)).also { it.load(published.url, contentType, title, kind) }
@@ -283,6 +301,10 @@ class CastManager(private val context: Context, private val settingsRepo: Settin
                 delay(1000)
                 val s = p.status() ?: continue
                 val current = _state.value ?: break
+                if (reloading) {
+                    if (s.state == "stopped" || s.state == "loading") continue
+                    reloading = false
+                }
                 if (s.state == "stopped" && current.state == "loading") continue
                 if (s.state != current.state) log("TV says: ${s.state} at ${s.position.toInt()} s")
                 if (s.state == "error") {
@@ -296,7 +318,13 @@ class CastManager(private val context: Context, private val settingsRepo: Settin
                     com.omniplay.app.transfer.TransferService.refresh(context)
                     break
                 }
-                _state.value = current.copy(state = s.state, position = s.position, duration = if (s.duration > 0) s.duration else current.duration)
+                val copy = transcoded
+                _state.value = if (copy != null) {
+                    // The TV only knows the copy, which starts at the seek point and has no fixed length.
+                    current.copy(state = s.state, position = copy.first + s.position)
+                } else {
+                    current.copy(state = s.state, position = s.position, duration = if (s.duration > 0) s.duration else current.duration)
+                }
                 if (s.state == "stopped") {
                     release()
                     com.omniplay.app.transfer.TransferService.refresh(context)
@@ -313,7 +341,22 @@ class CastManager(private val context: Context, private val settingsRepo: Settin
                 when (action) {
                     "play" -> p.play()
                     "pause" -> p.pause()
-                    "seek" -> p.seek(value.coerceAtLeast(0.0))
+                    "seek" -> {
+                        val copy = transcoded
+                        val t = token
+                        if (copy != null && t != null && p is CastV2Session) {
+                            // The copy is made as it streams, so the TV can't jump in it: start a new one from there.
+                            val start = value.coerceAtLeast(0.0).toInt()
+                            val url = server.transcodeUrl(t, start)
+                            if (url != null) {
+                                transcoded = start to copy.second
+                                reloading = true
+                                withContext(Dispatchers.IO) { runCatching { p.load(url, "video/mp4", copy.second) }.onFailure { reloading = false } }
+                            }
+                        } else {
+                            p.seek(value.coerceAtLeast(0.0))
+                        }
+                    }
                 }
             }
             if (action == "seek") _state.value = _state.value?.copy(position = value.coerceAtLeast(0.0))
@@ -340,5 +383,7 @@ class CastManager(private val context: Context, private val settingsRepo: Settin
         player = null
         token?.let(server::unpublish)
         token = null
+        transcoded = null
+        reloading = false
     }
 }
