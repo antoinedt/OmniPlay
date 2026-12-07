@@ -51,7 +51,12 @@ data class CastLiveStream(
      */
     val scheduleId: Int? = null,
     val programStart: Long? = null,
-    val programEnd: Long? = null
+    val programEnd: Long? = null,
+    /** The rest of what the provider's app sends (seen by inspecting its cast). */
+    val programId: Int? = null,
+    val programTitle: String? = null,
+    val channelNumber: Int? = null,
+    val channelLogo: String? = null
 )
 
 interface CastPlayer {
@@ -381,30 +386,38 @@ class CastV2Session private constructor(private val socket: SSLSocket) : CastPla
     fun loadLive(stream: CastLiveStream, title: String) {
         trace = true
         castLog("live \"$title\": format ${stream.mediaFormatId}, drm type ${stream.drmType}, token ${if (stream.drmToken != null) "yes" else "no"}, channel ${stream.channelId}, session ${if (stream.sessionId != null) "yes" else "no"}")
+        // Field for field what the provider's own app sends for a live program (inspected on the TV).
+        val now = System.currentTimeMillis() / 1000
+        val start = stream.programStart?.takeIf { it <= now } ?: (now - 60)
+        val end = stream.programEnd?.takeIf { it > now } ?: (now + 3600)
+        val program = stream.programTitle ?: title
         val metadata = JSONObject().put("metadataType", 1)
-            .put("content_type", 4) // LIVE_TV
-            .put("key_title", title)
-            .put("program_title", title)
+            .put("content_type", 1)
+            .put("key_title", program)
+            .put("program_title", program)
             .put("channel_name", title)
-            .put("resume_position", 0)
+            .put("resume_position", (now - start) * 1000)
             .put("favorite_state", 0)
             .put("advisory_type", 0)
             .put("tier_state", 0)
             .put("subtitles", 0)
             .put("restart_state", 0)
             .put("descriptive_audio_state", 0)
+            .put("program_is_vcloud", 0)
             .put("live_state", 1)
+            .put("show_time_state", 0)
+            .put("restart_available_state", 0)
             .put("media_format_id", stream.mediaFormatId)
-            .put("trick_mode", -1)
-        stream.sessionId?.let { metadata.put("cast_session_id", it).put("session_id", it) }
+            .put("trick_mode", 1)
+            .put("start_time", start)
+            .put("end_time", end)
+            .put("program_progress", (((now - start) * 100) / (end - start).coerceAtLeast(1)).toInt())
+        stream.sessionId?.let { metadata.put("cast_session_id", it) }
         stream.channelId?.let { metadata.put("channel_id", it) }
-        // Without a current time window the player decides the channel isn't live and stalls at LOADING.
-        val now = System.currentTimeMillis() / 1000
-        val start = stream.programStart?.takeIf { it <= now } ?: (now - 60)
-        val end = stream.programEnd?.takeIf { it > now } ?: (now + 3600)
-        metadata.put("start_time", start).put("end_time", end).put("length", end - start)
-        metadata.put("schedule_id", stream.scheduleId?.takeIf { it > 0 } ?: -1)
-        metadata.put("restart_available_state", 0).put("show_time_state", 0)
+        stream.scheduleId?.takeIf { it > 0 }?.let { metadata.put("schedule_id", it) }
+        stream.programId?.takeIf { it > 0 }?.let { metadata.put("program_id", it) }
+        stream.channelNumber?.let { metadata.put("channel_number", it) }
+        stream.channelLogo?.let { metadata.put("channel_url", it) }
         stream.drmToken?.let { token ->
             metadata.put("drm_license_url", stream.drmLicenseUrl).put("drm_token", token).put("drm_type", stream.drmType)
             stream.drmContentId?.let { metadata.put("contentId", it) }
