@@ -64,6 +64,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -411,13 +412,33 @@ private fun OmniPlayApp(
     tvPlaying?.let { com.omniplay.app.ui.components.TvPlayerOverlay(it.stream, it.channelName, tvController::closePlayer) }
 
     val viewingImage by viewModel.viewingImage.collectAsState()
+    // Android's own "Allow deletion?" for a gallery picture; the file is gone once it's allowed.
+    var pendingDelete by remember { androidx.compose.runtime.mutableStateOf<com.omniplay.app.model.MediaItem?>(null) }
+    val confirmSystemDelete = androidx.activity.compose.rememberLauncherForActivityResult(
+        ActivityResultContracts.StartIntentSenderForResult()
+    ) { result ->
+        val item = pendingDelete
+        pendingDelete = null
+        if (result.resultCode == android.app.Activity.RESULT_OK && item != null) viewModel.removeDeleted(item)
+    }
     viewingImage?.let { view ->
         val shares = viewModel.settings.collectAsState().value.networkShares
         com.omniplay.app.ui.components.ImageViewerOverlay(
             images = view.images,
             start = view.start,
             model = { com.omniplay.app.artwork.imageModel(it, shares) },
-            onClose = { viewModel.closeImage() }
+            onClose = { viewModel.closeImage() },
+            onShare = { item ->
+                scope.launch { viewModel.shareIntent(context, item)?.let { runCatching { context.startActivity(it) } } }
+            },
+            onDelete = { item ->
+                scope.launch {
+                    viewModel.deleteFile(context, item)?.let { sender ->
+                        pendingDelete = item
+                        confirmSystemDelete.launch(androidx.activity.result.IntentSenderRequest.Builder(sender).build())
+                    }
+                }
+            }
         )
     }
 
