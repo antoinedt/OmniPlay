@@ -237,6 +237,10 @@ class TvGuideController(context: Context) {
         scope.launch {
             try {
                 val stream = client.streamForChannel(channelId)
+                // The TV's player asks for the stream again with the same login; check that works.
+                stream.sessionId?.let { s ->
+                    com.omniplay.app.log.AppLog.log("cast", "a second stream request on this login (like the TV's): ${client.probeSecondStream(channelId, s)}")
+                }
                 _playing.value = Playing(stream, channelName)
                 recordRecent(channelId)
             } catch (e: SignInRequiredException) {
@@ -271,6 +275,10 @@ class TvGuideController(context: Context) {
         scope.launch {
             try {
                 val stream = client.streamForChannel(channelId)
+                // The TV's player asks for the stream again with the same login; check that works.
+                stream.sessionId?.let { s ->
+                    com.omniplay.app.log.AppLog.log("cast", "a second stream request on this login (like the TV's): ${client.probeSecondStream(channelId, s)}")
+                }
                 val nowMs = System.currentTimeMillis()
                 val onNow = _guide.value.programs[channelId]?.firstOrNull { it.start <= nowMs && nowMs < it.end }
                 val live = CastLiveStream(

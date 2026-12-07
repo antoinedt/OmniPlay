@@ -384,6 +384,7 @@ class CastV2Session private constructor(private val socket: SSLSocket) : CastPla
         val metadata = JSONObject().put("metadataType", 1)
             .put("content_type", 4) // LIVE_TV
             .put("key_title", title)
+            .put("program_title", title)
             .put("channel_name", title)
             .put("resume_position", 0)
             .put("favorite_state", 0)
@@ -408,8 +409,9 @@ class CastV2Session private constructor(private val socket: SSLSocket) : CastPla
             metadata.put("drm_license_url", stream.drmLicenseUrl).put("drm_token", token).put("drm_type", stream.drmType)
             stream.drmContentId?.let { metadata.put("contentId", it) }
         }
+        // As the provider's app builds it: no stream type ("NONE"), and the LOAD has no autoplay flag.
         val media = JSONObject().put("contentId", stream.url).put("contentUrl", stream.url)
-            .put("contentType", "video/mp4").put("streamType", "BUFFERED").put("metadata", metadata)
+            .put("contentType", "video/mp4").put("streamType", "NONE").put("metadata", metadata)
         val lang = if (java.util.Locale.getDefault().language == "fr") "fr" else "en"
         val config = JSONObject().put("command", "config").put(
             "config",
@@ -431,7 +433,7 @@ class CastV2Session private constructor(private val socket: SSLSocket) : CastPla
             Thread.sleep(300)
             castLog("→ LOAD: ${redactForLog(media)}")
             send(NS_MEDIA, transportId!!, JSONObject().put("type", "LOAD").put("requestId", requestIds.getAndIncrement())
-                .put("autoplay", true).put("currentTime", 0).put("media", media))
+                .put("currentTime", 0).put("media", media))
             // Wait until it plays, or says no, or closes (up to 25 s).
             val until = System.currentTimeMillis() + 25_000
             while (liveOutcome == null && !closed && System.currentTimeMillis() < until) Thread.sleep(200)
