@@ -81,7 +81,7 @@ private const val SENDER = "sender-omniplay"
  * A Cast message for the log: secrets (tokens, licence details, signed URL query strings) shown
  * only by their length, and long messages cut, so the log can be shared.
  */
-fun redactForLog(json: JSONObject): String {
+fun redactForLog(json: JSONObject, maxLength: Int = 1500): String {
     fun clean(v: Any?, key: String): Any? = when (v) {
         is JSONObject -> JSONObject().also { o -> v.keys().forEach { k -> o.put(k, clean(v.opt(k), k)) } }
         is JSONArray -> JSONArray().also { a -> for (i in 0 until v.length()) a.put(clean(v.opt(i), key)) }
@@ -92,7 +92,7 @@ fun redactForLog(json: JSONObject): String {
         else -> v
     }
     val text = (clean(json, "") as JSONObject).toString()
-    return if (text.length > 1500) text.take(1500) + "…" else text
+    return if (text.length > maxLength) text.take(maxLength) + "…" else text
 }
 
 private fun castLog(message: String) = com.omniplay.app.log.AppLog.log("cast", message)
@@ -458,6 +458,38 @@ class CastV2Session private constructor(private val socket: SSLSocket) : CastPla
     override fun status(): CastPlayback? {
         transportId?.let { runCatching { request(NS_MEDIA, it, JSONObject().put("type", "GET_STATUS"), 5000) } }
         return if (closed) CastPlayback("stopped", last?.position ?: 0.0, last?.duration ?: 0.0) else last
+    }
+
+    /**
+     * Diagnostic: looks at what another app (e.g. the TV provider's own app) is casting, without
+     * touching it. Logs the TV's apps, the media as that app loaded it, and what the TV says for a while.
+     */
+    fun inspect(listenMs: Long = 20_000) {
+        trace = true
+        val status = request(NS_RECEIVER, "receiver-0", JSONObject().put("type", "GET_STATUS"))
+        val apps = status.optJSONObject("status")?.optJSONArray("applications") ?: JSONArray()
+        castLog("inspect: ${apps.length()} app(s) running")
+        for (i in 0 until apps.length()) {
+            val app = apps.getJSONObject(i)
+            val transport = app.optString("transportId")
+            if (transport.isEmpty()) continue
+            castLog("inspect: app ${app.optString("appId")} \"${app.optString("displayName")}\"")
+            if (app.optBoolean("isIdleScreen")) continue
+            send(NS_CONNECTION, transport, JSONObject().put("type", "CONNECT"))
+            val media = runCatching { request(NS_MEDIA, transport, JSONObject().put("type", "GET_STATUS"), 5000) }.getOrNull()
+            if (media != null) {
+                // In full (secrets still hidden), in pieces so nothing is cut.
+                redactForLog(media, Int.MAX_VALUE).chunked(1500).forEachIndexed { n, part -> castLog("inspect media [${n + 1}]: $part") }
+            }
+            val namespaces = app.optJSONArray("namespaces")
+            if (namespaces?.toString()?.contains(NS_PROVIDER) == true) {
+                send(NS_PROVIDER, transport, JSONObject().put("command", "METADATA_STATUS"))
+                send(NS_PROVIDER, transport, JSONObject().put("command", "STATE"))
+            }
+        }
+        Thread.sleep(listenMs)
+        castLog("inspect: done")
+        close()
     }
 
     override fun stop() {

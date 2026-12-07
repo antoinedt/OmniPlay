@@ -551,6 +551,12 @@ private fun VersionLine() {
                 Text("Update")
             }
         }
+        var inspectStatus by remember { mutableStateOf<String?>(null) }
+        // Diagnostic: what another app (e.g. the TV provider's own app) is casting to the picked TV.
+        OutlinedButton(onClick = { inspectStatus = com.omniplay.app.di.ServiceLocator.castManager.inspectTarget() }) {
+            Text("Inspect what's casting on the TV")
+        }
+        inspectStatus?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
         logSaved?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
         if (status.isNotEmpty()) Text(status, style = MaterialTheme.typography.bodySmall)
         Text(
