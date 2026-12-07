@@ -36,6 +36,7 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -546,6 +547,9 @@ private fun ProgramCell(
     Box(
         Modifier
             .offset { IntOffset((startPx - scrollX()).roundToInt(), 0) }
+            // A long show is wider than the screen: let it keep its full width (a plain width() is
+            // capped at the row's width, which cut long shows short).
+            .wrapContentWidth(Alignment.Start, unbounded = true)
             .width(width)
             .fillMaxHeight()
             .padding(1.dp)
