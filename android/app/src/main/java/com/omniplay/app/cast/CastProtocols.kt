@@ -44,7 +44,14 @@ data class CastLiveStream(
     val drmContentId: String?,
     /** The TV provider channel id and session (the receiver's own status lists both as channel_id / session_id). */
     val channelId: Int? = null,
-    val sessionId: String? = null
+    val sessionId: String? = null,
+    /**
+     * The program on now: its airing id and start/end (epoch seconds). The provider's player ignores the
+     * stream URL and looks the channel up itself, and only treats it as live when now is inside this window.
+     */
+    val scheduleId: Int? = null,
+    val programStart: Long? = null,
+    val programEnd: Long? = null
 )
 
 interface CastPlayer {
@@ -388,8 +395,15 @@ class CastV2Session private constructor(private val socket: SSLSocket) : CastPla
             .put("live_state", 1)
             .put("media_format_id", stream.mediaFormatId)
             .put("trick_mode", -1)
-        stream.sessionId?.let { metadata.put("cast_session_id", it) }
+        stream.sessionId?.let { metadata.put("cast_session_id", it).put("session_id", it) }
         stream.channelId?.let { metadata.put("channel_id", it) }
+        // Without a current time window the player decides the channel isn't live and stalls at LOADING.
+        val now = System.currentTimeMillis() / 1000
+        val start = stream.programStart?.takeIf { it <= now } ?: (now - 60)
+        val end = stream.programEnd?.takeIf { it > now } ?: (now + 3600)
+        metadata.put("start_time", start).put("end_time", end).put("length", end - start)
+        metadata.put("schedule_id", stream.scheduleId?.takeIf { it > 0 } ?: -1)
+        metadata.put("restart_available_state", 0).put("show_time_state", 0)
         stream.drmToken?.let { token ->
             metadata.put("drm_license_url", stream.drmLicenseUrl).put("drm_token", token).put("drm_type", stream.drmType)
             stream.drmContentId?.let { metadata.put("contentId", it) }

@@ -271,6 +271,8 @@ class TvGuideController(context: Context) {
         scope.launch {
             try {
                 val stream = client.streamForChannel(channelId)
+                val nowMs = System.currentTimeMillis()
+                val onNow = _guide.value.programs[channelId]?.firstOrNull { it.start <= nowMs && nowMs < it.end }
                 val live = CastLiveStream(
                     url = stream.url,
                     // The provider sends video/mp4 and lets its receiver pick the parser from media_format_id.
@@ -281,7 +283,11 @@ class TvGuideController(context: Context) {
                     drmType = stream.drmType,
                     drmContentId = stream.drmContentId,
                     channelId = channelId,
-                    sessionId = stream.sessionId
+                    sessionId = stream.sessionId,
+                    // key = "<airing id>-<program id>-<start>"
+                    scheduleId = onNow?.key?.substringBefore('-')?.toIntOrNull(),
+                    programStart = onNow?.start?.div(1000),
+                    programEnd = onNow?.end?.div(1000)
                 )
                 castManager.castLive(live, channelName)
                 recordRecent(channelId)
