@@ -91,7 +91,8 @@ fun PlayerOverlay(
         // file, try the device's other decoders before giving up.
         // Extension renderers on: the device's own decoders first, and ffmpeg for audio none of
         // them (or the TV/soundbar) can take, e.g. Dolby Digital Plus, DTS or TrueHD.
-        val renderers = DefaultRenderersFactory(context).setEnableDecoderFallback(true)
+        // (With the audio delay set in the player's menu applied to the audio output.)
+        val renderers = com.omniplay.app.playback.AudioSync.renderersFactory(context).setEnableDecoderFallback(true)
             .setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON)
         ExoPlayer.Builder(context, renderers)
             // Wrapped so side-loaded subtitles (file:// copies in the cache) open too, whatever
@@ -305,6 +306,8 @@ fun PlayerOverlay(
                                 settingsOpen = false
                             }
                         )
+                        androidx.compose.material3.HorizontalDivider()
+                        AudioDelayControl()
                     }
                 }
             }

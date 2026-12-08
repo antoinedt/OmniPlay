@@ -71,7 +71,7 @@ fun TvPlayerOverlay(stream: TvStream, channelName: String, onClose: () -> Unit) 
     val player = remember {
         val httpFactory = DefaultHttpDataSource.Factory().setAllowCrossProtocolRedirects(true)
         val source: MediaSource = buildSource(stream, httpFactory)
-        ExoPlayer.Builder(context, DefaultRenderersFactory(context).setEnableDecoderFallback(true))
+        ExoPlayer.Builder(context, com.omniplay.app.playback.AudioSync.renderersFactory(context).setEnableDecoderFallback(true))
             .setMediaSourceFactory(DefaultMediaSourceFactory(httpFactory))
             .setAudioAttributes(
                 AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MOVIE).build(),
@@ -95,6 +95,7 @@ fun TvPlayerOverlay(stream: TvStream, channelName: String, onClose: () -> Unit) 
     DisposableEffect(Unit) { onDispose { player.release() } }
     var playerView by remember { mutableStateOf<PlayerView?>(null) }
     var controlsVisible by remember { mutableStateOf(false) }
+    var settingsOpen by remember { mutableStateOf(false) }
 
     Dialog(onClose, DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
         FullScreenTvWindow()
@@ -153,6 +154,21 @@ fun TvPlayerOverlay(stream: TvStream, channelName: String, onClose: () -> Unit) 
                 )
             } else if (buffering) {
                 CircularProgressIndicator(Modifier.align(Alignment.Center), color = Color.White)
+            }
+            // Player settings (audio delay), with the controls.
+            if (controlsVisible || settingsOpen) {
+                Box(Modifier.align(Alignment.TopEnd).padding(8.dp)) {
+                    androidx.compose.material3.IconButton(onClick = { settingsOpen = true }) {
+                        androidx.compose.material3.Icon(
+                            androidx.compose.material.icons.Icons.Filled.Settings,
+                            contentDescription = "Player settings",
+                            tint = Color.White
+                        )
+                    }
+                    androidx.compose.material3.DropdownMenu(expanded = settingsOpen, onDismissRequest = { settingsOpen = false }) {
+                        AudioDelayControl()
+                    }
+                }
             }
         }
     }
