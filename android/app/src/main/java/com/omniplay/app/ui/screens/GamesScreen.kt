@@ -2,7 +2,7 @@ package com.omniplay.app.ui.screens
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -46,6 +46,7 @@ import com.omniplay.app.games.Games
 import com.omniplay.app.model.MediaItem
 import com.omniplay.app.model.MediaKind
 import com.omniplay.app.ui.LibraryViewModel
+import kotlinx.coroutines.launch
 
 /**
  * Games: the NES and Super Nintendo games found in your folders and shares, with box art, the ones
@@ -54,6 +55,7 @@ import com.omniplay.app.ui.LibraryViewModel
 @Composable
 fun GamesScreen(viewModel: LibraryViewModel, isTv: Boolean) {
     val context = LocalContext.current
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
     val items by viewModel.libraryItems.collectAsState()
     // Re-read "last played" when coming back from a game.
     var refresh by remember { mutableIntStateOf(0) }
@@ -97,7 +99,22 @@ fun GamesScreen(viewModel: LibraryViewModel, isTv: Boolean) {
                 Text(title, style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 8.dp))
             }
             items(list, key = { "$keyPrefix-${it.id}" }) { game ->
-                GameTile(game) { Games.launch(context, game) }
+                GameTile(game, onLongClick = {
+                    // Long press: look the game up in the whole box art list.
+                    viewModel.showMessage("Looking for box art for ${Games.title(game)}…")
+                    scope.launch {
+                        val url = runCatching { Games.findBoxArt(context, game) }.getOrElse {
+                            viewModel.showMessage("Couldn't search box art: ${it.message}")
+                            return@launch
+                        }
+                        if (url == null) {
+                            viewModel.showMessage("No box art found for ${Games.title(game)}.")
+                        } else {
+                            viewModel.updateItemMetadata(game.title ?: "", game.year ?: "", game.tags, url, game)
+                            viewModel.showMessage("Box art found.")
+                        }
+                    }
+                }) { Games.launch(context, game) }
             }
         }
         section("Played lately", recent, "recent")
@@ -107,14 +124,15 @@ fun GamesScreen(viewModel: LibraryViewModel, isTv: Boolean) {
     }
 }
 
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
-private fun GameTile(game: MediaItem, onClick: () -> Unit) {
+private fun GameTile(game: MediaItem, onLongClick: () -> Unit, onClick: () -> Unit) {
     var focused by remember { mutableStateOf(false) }
     Column(
         Modifier
             .clip(RoundedCornerShape(8.dp))
             .onFocusChanged { focused = it.isFocused }
-            .clickable(onClick = onClick)
+            .combinedClickable(onClick = onClick, onLongClick = onLongClick)
             .then(if (focused) Modifier.border(2.dp, Color.White, RoundedCornerShape(8.dp)) else Modifier)
             .padding(4.dp)
     ) {
@@ -132,8 +150,9 @@ private fun GameTile(game: MediaItem, onClick: () -> Unit) {
 /** Box art from libretro's thumbnail collection, trying name variants; a console icon if none matches. */
 @Composable
 private fun BoxArt(game: MediaItem, modifier: Modifier) {
-    val urls = remember(game.id) { Games.boxArtUrls(game) }
-    var index by remember(game.id) { mutableIntStateOf(0) }
+    // The picture found with a long press first, then name guesses.
+    val urls = remember(game.id, game.artworkUrl) { listOfNotNull(game.artworkUrl) + Games.boxArtUrls(game) }
+    var index by remember(game.id, game.artworkUrl) { mutableIntStateOf(0) }
     Box(modifier.background(MaterialTheme.colorScheme.surfaceVariant), contentAlignment = Alignment.Center) {
         if (index < urls.size) {
             AsyncImage(

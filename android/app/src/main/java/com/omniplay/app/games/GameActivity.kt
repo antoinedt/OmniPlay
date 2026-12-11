@@ -65,7 +65,6 @@ class GameActivity : ComponentActivity() {
     private val toast = mutableStateOf<String?>(null)
     private val fastForward = mutableStateOf(false)
     private val look = mutableStateOf(Games.Look.ORIGINAL)
-    private val noController = mutableStateOf(false)
     private val held = mutableSetOf<Int>()
 
     @SuppressLint("ClickableViewAccessibility")
@@ -86,7 +85,6 @@ class GameActivity : ComponentActivity() {
             addView(gameHost, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
             addView(overlay, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
         })
-        noController.value = !hasController()
 
         lifecycleScope.launch {
             val game = runCatching { Games.load(this@GameActivity, item) }.getOrElse {
@@ -158,13 +156,6 @@ class GameActivity : ComponentActivity() {
                 }
             }
         }
-        // A controller connected later.
-        lifecycleScope.launch {
-            while (true) {
-                delay(2_000)
-                noController.value = !hasController()
-            }
-        }
     }
 
     override fun onPause() {
@@ -190,12 +181,6 @@ class GameActivity : ComponentActivity() {
         if (!ready) return
         saveSram()
         runCatching { Games.resumeFile(this, item).writeBytes(view.serializeState()) }
-    }
-
-    private fun hasController(): Boolean = InputDevice.getDeviceIds().any { id ->
-        val sources = InputDevice.getDevice(id)?.sources ?: 0
-        sources and InputDevice.SOURCE_GAMEPAD == InputDevice.SOURCE_GAMEPAD ||
-            sources and InputDevice.SOURCE_JOYSTICK == InputDevice.SOURCE_JOYSTICK
     }
 
     private fun shaderFor(look: Games.Look): ShaderConfig = when (look) {
@@ -293,17 +278,6 @@ class GameActivity : ComponentActivity() {
                     textAlign = TextAlign.Center,
                     style = MaterialTheme.typography.titleMedium,
                     modifier = Modifier.align(Alignment.Center).padding(32.dp)
-                )
-            }
-            if (noController.value && !menuOpen.value) {
-                Text(
-                    "No game controller found. Pair a Bluetooth controller (Stadia, Xbox, PlayStation…) " +
-                        "in the device's Bluetooth settings. Back or a tap opens the menu.",
-                    color = Color.White,
-                    textAlign = TextAlign.Center,
-                    style = MaterialTheme.typography.bodyMedium,
-                    modifier = Modifier.align(Alignment.BottomCenter).padding(16.dp)
-                        .background(Color(0xAA000000), RoundedCornerShape(8.dp)).padding(12.dp)
                 )
             }
             toast.value?.let { text ->

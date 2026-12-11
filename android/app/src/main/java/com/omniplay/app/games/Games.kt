@@ -66,6 +66,77 @@ object Games {
         }
     }
 
+    /**
+     * Looks the game up in libretro's whole box art list for its console (fetched once a month from
+     * the collection's GitHub repository) and returns the closest name's picture, or null.
+     */
+    suspend fun findBoxArt(context: Context, item: MediaItem): String? = withContext(Dispatchers.IO) {
+        val system = GameSystem.guess(item) ?: return@withContext null
+        val names = boxArtIndex(context, system)
+        val query = normalize(item.title ?: item.name.substringBeforeLast('.'))
+        if (query.isEmpty()) return@withContext null
+        val queryTokens = query.split(' ').toSet()
+        var best: String? = null
+        var bestScore = 0
+        for (name in names) {
+            val n = normalize(name)
+            val score = if (n == query) 1000 + regionBonus(name) else {
+                val tokens = n.split(' ').toSet()
+                val overlap = (queryTokens intersect tokens).size.toDouble() / (queryTokens union tokens).size
+                if (overlap < 0.5) continue
+                (overlap * 100).toInt() + regionBonus(name)
+            }
+            if (score > bestScore) {
+                bestScore = score
+                best = name
+            }
+        }
+        best?.let { "https://thumbnails.libretro.com/" + enc(system.thumbnails) + "/Named_Boxarts/" + enc(it) + ".png" }
+    }
+
+    private fun normalize(s: String) = s.lowercase()
+        .replace(Regex("\\(.*?\\)|\\[.*?]"), " ")
+        .replace("&", " and ")
+        .replace(Regex("\\bthe\\b"), " ")
+        .replace(Regex("[^a-z0-9]+"), " ")
+        .trim()
+        .replace(Regex("\\s+"), " ")
+
+    private fun regionBonus(name: String) = when {
+        Regex("\\((Beta|Proto|Demo|Sample|Unl|Pirate)", RegexOption.IGNORE_CASE).containsMatchIn(name) -> -5
+        name.contains("(USA") -> 5
+        name.contains("(World") -> 4
+        name.contains("(Europe") -> 3
+        name.contains("(Japan") -> 1
+        else -> 0
+    }
+
+    /** The console's box art names (without ".png"), cached for a month. */
+    private fun boxArtIndex(context: Context, system: GameSystem): List<String> {
+        val cache = File(File(context.cacheDir, "games").apply { mkdirs() }, "boxart-${system.core}.txt")
+        if (cache.exists() && System.currentTimeMillis() - cache.lastModified() < 30L * 24 * 3_600_000) {
+            return cache.readLines().filter { it.isNotBlank() }
+        }
+        val repo = system.thumbnails.replace(' ', '_')
+        val conn = java.net.URL("https://api.github.com/repos/libretro-thumbnails/$repo/git/trees/master?recursive=1").openConnection() as java.net.HttpURLConnection
+        conn.connectTimeout = 15_000
+        conn.readTimeout = 30_000
+        conn.setRequestProperty("Accept", "application/vnd.github+json")
+        val body = try {
+            if (conn.responseCode != 200) error("The box art list didn't load (HTTP ${conn.responseCode}).")
+            conn.inputStream.bufferedReader().use { it.readText() }
+        } finally {
+            conn.disconnect()
+        }
+        val tree = org.json.JSONObject(body).optJSONArray("tree") ?: org.json.JSONArray()
+        val names = (0 until tree.length()).mapNotNull { i ->
+            val path = tree.optJSONObject(i)?.optString("path").orEmpty()
+            if (path.startsWith("Named_Boxarts/") && path.endsWith(".png")) path.removePrefix("Named_Boxarts/").removeSuffix(".png") else null
+        }
+        if (names.isNotEmpty()) cache.writeText(names.joinToString("\n"))
+        return names
+    }
+
     private fun enc(s: String) = URLEncoder.encode(s, "UTF-8").replace("+", "%20")
 
     /** Reads the game (from this device or a share) and unpacks it if it's zipped. */
