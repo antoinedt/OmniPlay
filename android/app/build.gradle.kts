@@ -130,4 +130,7 @@ dependencies {
     implementation(libs.libtorrent4j.android.x64)
     // ffmpeg, to convert Dolby/DTS audio (which a Chromecast can't play) to AAC while casting.
     implementation(libs.ffmpeg.kit)
+    // Games section: libretro emulator front end (the NES / SNES emulators themselves are fetched
+    // into src/main/jniLibs by CI, see .github/workflows/android.yml).
+    implementation(libs.libretrodroid)
 }

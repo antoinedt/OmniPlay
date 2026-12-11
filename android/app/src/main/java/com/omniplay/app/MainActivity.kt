@@ -47,12 +47,14 @@ import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.LiveTv
 import androidx.compose.material.icons.outlined.Headphones
+import androidx.compose.material.icons.outlined.SportsEsports
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.LiveTv
 import androidx.compose.material.icons.rounded.Headphones
+import androidx.compose.material.icons.rounded.SportsEsports
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
@@ -90,6 +92,7 @@ private val TABS = listOf(
     BottomTab("folders", "Folders", Icons.Outlined.Folder, Icons.Rounded.Folder),
     BottomTab("tv", "TV", Icons.Outlined.LiveTv, Icons.Rounded.LiveTv),
     BottomTab("audio", "Audio", Icons.Outlined.Headphones, Icons.Rounded.Headphones),
+    BottomTab("games", "Games", Icons.Outlined.SportsEsports, Icons.Rounded.SportsEsports),
     BottomTab("downloads", "Downloads", Icons.Outlined.Download, Icons.Rounded.Download),
     BottomTab("settings", "Settings", Icons.Outlined.Settings, Icons.Rounded.Settings)
 )
@@ -297,6 +300,7 @@ private fun OmniPlayApp(
             composable("folders") { LibraryScreen(viewModel, isTv, onPickImage, showFolders = true, onOpenTv = { goTo("tv") }) }
             composable("tv") { TvScreen(isTv) }
             composable("audio") { com.omniplay.app.ui.screens.AudioScreen(isTv) }
+            composable("games") { com.omniplay.app.ui.screens.GamesScreen(viewModel, isTv) }
             composable("downloads") { DownloadsScreen(viewModel, onOpenTorrentFile) }
             composable("settings") { SettingsScreen(viewModel, onPickFolder, onChangeFolder) }
         }

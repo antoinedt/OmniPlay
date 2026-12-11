@@ -776,7 +776,7 @@ class LibraryViewModel : ViewModel() {
             MediaKind.VIDEO -> "video/*"
             MediaKind.AUDIO -> "audio/*"
             MediaKind.IMAGE -> "image/*"
-            MediaKind.OTHER -> "*/*"
+            MediaKind.GAME, MediaKind.OTHER -> "*/*"
         }
         val intent = Intent(Intent.ACTION_VIEW).apply {
             setDataAndType(Uri.parse(item.path), mimeType)
