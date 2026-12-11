@@ -421,6 +421,27 @@ private fun GuideGrid(state: TvGuideState, isTv: Boolean, now: Long, jumpToNow: 
         }
     }
 
+    // On a TV, opening the guide puts the remote on what's on now on the top channel.
+    var focusedNow by remember { mutableStateOf(false) }
+    val topChannel = state.channels.firstOrNull()
+    LaunchedEffect(isTv, viewport > 0, topChannel?.id, topChannel?.let { state.programs[it.id] != null }) {
+        if (!isTv || focusedNow || viewport <= 0f) return@LaunchedEffect
+        val now = System.currentTimeMillis()
+        val channel = state.channels.firstOrNull { ch -> state.programs[ch.id]?.any { now >= it.start && now < it.end } == true }
+            ?: return@LaunchedEffect
+        val program = state.programs[channel.id]!!.first { now >= it.start && now < it.end }
+        listState.scrollToItem(state.channels.indexOf(channel))
+        repeat(20) {
+            withFrameNanos { }
+            val requester = requesters[programKey(channel, program)]
+            if (requester != null && runCatching { requester.requestFocus() }.isSuccess) {
+                focusedNow = true
+                anchor = now
+                return@LaunchedEffect
+            }
+        }
+    }
+
     Column(Modifier.fillMaxSize().scrollable(scrollState, Orientation.Horizontal)) {
         // Time header.
         Row(Modifier.fillMaxWidth().height(28.dp)) {

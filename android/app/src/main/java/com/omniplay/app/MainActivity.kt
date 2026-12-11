@@ -68,6 +68,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.core.content.ContextCompat
@@ -285,6 +286,20 @@ private fun OmniPlayApp(
             launchSingleTop = true
             restoreState = true
         }
+    }
+
+    // On a TV, Back at Home (nothing left to go back to) asks before leaving the app. Registered
+    // before the screens, so anything they do with Back comes first.
+    var confirmExit by remember { mutableStateOf(false) }
+    androidx.activity.compose.BackHandler(enabled = isTv && currentRoute == "home") { confirmExit = true }
+    if (confirmExit) {
+        val activity = androidx.compose.ui.platform.LocalContext.current as? android.app.Activity
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { confirmExit = false },
+            title = { Text("Exit OmniPlay?") },
+            confirmButton = { androidx.compose.material3.TextButton(onClick = { confirmExit = false; activity?.finish() }) { Text("Exit") } },
+            dismissButton = { androidx.compose.material3.TextButton(onClick = { confirmExit = false }) { Text("Cancel") } }
+        )
     }
 
     val drawerState = androidx.compose.material3.rememberDrawerState(androidx.compose.material3.DrawerValue.Closed)
