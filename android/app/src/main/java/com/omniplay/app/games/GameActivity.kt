@@ -99,9 +99,16 @@ class GameActivity : ComponentActivity() {
                 return@launch
             }
             val sram = Games.sramFile(this@GameActivity, item).takeIf { it.exists() }?.readBytes()
+            // The emulators read the game from a file, and some go by its extension (.nes, .fds, .sfc…).
+            val romFile = java.io.File(java.io.File(cacheDir, "games").apply { mkdirs() },
+                "current." + game.fileName.substringAfterLast('.', game.system.name.lowercase()).lowercase())
+            runCatching { romFile.writeBytes(game.bytes) }.onFailure {
+                message.value = "Couldn't prepare the game: ${it.message}"
+                return@launch
+            }
             val data = GLRetroViewData(this@GameActivity).apply {
                 coreFilePath = core.absolutePath
-                gameFileBytes = game.bytes
+                gameFilePath = romFile.absolutePath
                 systemDirectory = Games.systemDir(this@GameActivity).absolutePath
                 savesDirectory = Games.savesDir(this@GameActivity).absolutePath
                 saveRAMState = sram
