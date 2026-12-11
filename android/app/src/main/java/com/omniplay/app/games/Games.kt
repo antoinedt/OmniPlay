@@ -165,6 +165,35 @@ object Games {
         error("${item.name} isn't a game this app can play (NES or Super Nintendo, possibly zipped).")
     }
 
+    /** A game ready to play: its console and a copy of its file on this device. */
+    class PreparedGame(val system: GameSystem, val file: File, val downloaded: Boolean)
+
+    /**
+     * Copies the game to this device (unzipped) before playing, so it plays from a local file even
+     * when it's on a share. Only the last game played is kept: playing it again uses the copy
+     * (unless the original changed); another game replaces it.
+     */
+    suspend fun prepare(context: Context, item: MediaItem): PreparedGame = withContext(Dispatchers.IO) {
+        val dir = File(context.cacheDir, "games/last").apply { mkdirs() }
+        val key = key(item)
+        // What the copy was made from: the original's size and date, and the console.
+        val stamp = "${item.sizeBytes}|${item.modifiedAtMillis}"
+        val meta = File(dir, "$key.meta")
+        val lines = runCatching { meta.readLines() }.getOrNull()
+        if (lines != null && lines.size >= 3 && lines[0] == stamp) {
+            val system = GameSystem.entries.firstOrNull { it.name == lines[1] }
+            val file = File(dir, lines[2])
+            if (system != null && file.exists() && file.length() > 0) return@withContext PreparedGame(system, file, downloaded = false)
+        }
+        val game = load(context, item)
+        dir.listFiles()?.forEach { it.delete() }
+        val ext = game.fileName.substringAfterLast('.', game.system.name.lowercase()).lowercase()
+        val file = File(dir, "$key.$ext")
+        file.writeBytes(game.bytes)
+        meta.writeText(listOf(stamp, game.system.name, file.name).joinToString("\n"))
+        PreparedGame(game.system, file, downloaded = true)
+    }
+
     // ---- Saves, resume points, last played, picture look ----
 
     private fun key(item: MediaItem): String =

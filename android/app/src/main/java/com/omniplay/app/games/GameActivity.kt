@@ -87,23 +87,19 @@ class GameActivity : ComponentActivity() {
         })
 
         lifecycleScope.launch {
-            val game = runCatching { Games.load(this@GameActivity, item) }.getOrElse {
+            if (item.sourceType == com.omniplay.app.model.MediaSourceType.NETWORK) message.value = "Getting the game from the share…"
+            val game = runCatching { Games.prepare(this@GameActivity, item) }.getOrElse {
                 message.value = it.message ?: "Couldn't open the game."
                 return@launch
             }
+            message.value = "Loading…"
             val core = game.system.coreFile(this@GameActivity)
             if (!core.exists()) {
                 message.value = "The ${game.system.label} emulator is missing from this build of the app."
                 return@launch
             }
             val sram = Games.sramFile(this@GameActivity, item).takeIf { it.exists() }?.readBytes()
-            // The emulators read the game from a file, and some go by its extension (.nes, .fds, .sfc…).
-            val romFile = java.io.File(java.io.File(cacheDir, "games").apply { mkdirs() },
-                "current." + game.fileName.substringAfterLast('.', game.system.name.lowercase()).lowercase())
-            runCatching { romFile.writeBytes(game.bytes) }.onFailure {
-                message.value = "Couldn't prepare the game: ${it.message}"
-                return@launch
-            }
+            val romFile = game.file
             val data = GLRetroViewData(this@GameActivity).apply {
                 coreFilePath = core.absolutePath
                 gameFilePath = romFile.absolutePath
