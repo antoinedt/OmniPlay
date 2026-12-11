@@ -108,6 +108,11 @@ fun PlayerOverlay(
                 playWhenReady = true
             }
     }
+    // Picture filter (old TV looks) picked in the player's menu; on from the start if one was picked before.
+    var filtersInstalled by remember {
+        com.omniplay.app.playback.VideoFilters.load(context)
+        mutableStateOf(com.omniplay.app.playback.VideoFilters.ensureInstalled(player, installed = false, playing = false))
+    }
     // Resume where you left off: the position is saved every few seconds and when closing.
     val resume = remember { com.omniplay.app.playback.ResumeStore(context) }
     var resumedAt by remember { mutableStateOf<Long?>(null) }
@@ -308,6 +313,11 @@ fun PlayerOverlay(
                         )
                         androidx.compose.material3.HorizontalDivider()
                         AudioDelayControl()
+                        androidx.compose.material3.HorizontalDivider()
+                        VideoFilterMenu { filter ->
+                            com.omniplay.app.playback.VideoFilters.select(context, filter)
+                            filtersInstalled = com.omniplay.app.playback.VideoFilters.ensureInstalled(player, filtersInstalled, playing = true)
+                        }
                     }
                 }
             }
