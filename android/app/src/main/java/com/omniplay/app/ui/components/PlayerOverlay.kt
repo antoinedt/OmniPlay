@@ -188,7 +188,7 @@ fun PlayerOverlay(
         }
     }
 
-    var controlsVisible by remember { mutableStateOf(true) }
+    var controlsVisible by remember { mutableStateOf(false) }
     val prefs = remember { context.getSharedPreferences("player", android.content.Context.MODE_PRIVATE) }
     var showInfo by remember { mutableStateOf(prefs.getBoolean(SHOW_INFO_KEY, false)) }
     var settingsOpen by remember { mutableStateOf(false) }
@@ -210,6 +210,16 @@ fun PlayerOverlay(
         }
     }
 
+    // The settings button follows the player's controls. Their show/hide callback can be missed
+    // (e.g. when playback starts without them), so their actual state is checked too.
+    LaunchedEffect(playerView) {
+        while (true) {
+            kotlinx.coroutines.delay(500)
+            val view = playerView ?: continue
+            val visible = view.isControllerFullyVisible
+            if (controlsVisible != visible) controlsVisible = visible
+        }
+    }
     Dialog(
         onDismissRequest = onClose,
         properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)

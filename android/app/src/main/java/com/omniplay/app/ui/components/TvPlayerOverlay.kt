@@ -17,6 +17,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -97,6 +98,16 @@ fun TvPlayerOverlay(stream: TvStream, channelName: String, onClose: () -> Unit) 
     var controlsVisible by remember { mutableStateOf(false) }
     var settingsOpen by remember { mutableStateOf(false) }
 
+    // The settings button follows the player's controls. Their show/hide callback can be missed
+    // (e.g. when playback starts without them), so their actual state is checked too.
+    LaunchedEffect(playerView) {
+        while (true) {
+            kotlinx.coroutines.delay(500)
+            val view = playerView ?: continue
+            val visible = view.isControllerFullyVisible
+            if (controlsVisible != visible) controlsVisible = visible
+        }
+    }
     Dialog(onClose, DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
         FullScreenTvWindow()
         Box(
