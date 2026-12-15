@@ -20,6 +20,7 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.SportsEsports
@@ -207,7 +208,7 @@ private fun BoxArtDialog(game: MediaItem, onPickImage: (onPicked: (String) -> Un
                     results == null -> Text("Searching…", style = MaterialTheme.typography.bodySmall)
                     results!!.isEmpty() -> Text("Nothing found. Try another name.", style = MaterialTheme.typography.bodySmall)
                     else -> androidx.compose.foundation.lazy.LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        androidx.compose.foundation.lazy.items(results!!, key = { it.url }) { match ->
+                        items(results!!, key = { it.url }) { match ->
                             var focused by remember { mutableStateOf(false) }
                             Column(
                                 Modifier.width(96.dp).clip(RoundedCornerShape(6.dp))
