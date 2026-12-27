@@ -112,6 +112,14 @@ private fun episodeNumber(info: EpisodeInfo) =
     if (info.season == 0) "Special ${info.episode}" else "Season ${info.season}, episode ${info.episode}"
 
 /**
+ * Keeps the remote inside a row: Left on its first item and Right on its last do nothing. Left to
+ * itself, Compose starts over from the other end, so the last episode was followed by the first.
+ */
+private fun Modifier.stopAtEnds(index: Int, last: Int) = onPreviewKeyEvent { e ->
+    (index == 0 && e.key == Key.DirectionLeft) || (index == last && e.key == Key.DirectionRight)
+}
+
+/**
  * A show on a TV, laid out like Apple TV's: its picture full screen with the title and description
  * over it, and at the bottom every episode of every season in one long row. The season names above
  * the row are shortcuts into it: moving to one scrolls the row to that season.
@@ -218,6 +226,7 @@ fun ShowScreen(
             Row(
                 Modifier.fillMaxWidth()
                     .onPreviewKeyEvent { e ->
+                        if (e.key == Key.DirectionUp) return@onPreviewKeyEvent true // Nothing above.
                         if (e.key != Key.DirectionDown) return@onPreviewKeyEvent false
                         if (e.type == KeyEventType.KeyDown) scope.launch { focusEpisode(target) }
                         true
@@ -226,11 +235,11 @@ fun ShowScreen(
                     .padding(horizontal = EDGE),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                seasons.forEach { s ->
+                seasons.forEachIndexed { index, s ->
                     SeasonTab(
                         label = seasonLabel(s),
                         current = s == season,
-                        modifier = Modifier.focusRequester(seasonFocus.getValue(s)),
+                        modifier = Modifier.focusRequester(seasonFocus.getValue(s)).stopAtEnds(index, seasons.lastIndex),
                         onFocused = {
                             // Coming up from an episode of this season leaves the row where it is.
                             if (s != season) {
@@ -249,6 +258,7 @@ fun ShowScreen(
                 horizontalArrangement = Arrangement.spacedBy(16.dp),
                 contentPadding = PaddingValues(start = EDGE, end = EDGE, top = 14.dp, bottom = 20.dp),
                 modifier = Modifier.fillMaxWidth().onPreviewKeyEvent { e ->
+                    if (e.key == Key.DirectionDown) return@onPreviewKeyEvent true // Nothing below.
                     if (e.key != Key.DirectionUp) return@onPreviewKeyEvent false
                     if (e.type == KeyEventType.KeyDown) runCatching { seasonFocus.getValue(season).requestFocus() }
                     true
@@ -259,7 +269,7 @@ fun ShowScreen(
                         episode = episode,
                         details = details[episode.info.season to episode.info.episode],
                         progress = progress[episode.item.id],
-                        modifier = if (index == target) Modifier.focusRequester(episodeFocus) else Modifier,
+                        modifier = (if (index == target) Modifier.focusRequester(episodeFocus) else Modifier).stopAtEnds(index, episodes.lastIndex),
                         onFocused = { targetId = episode.item.id },
                         onLongClick = { onEdit(episode.item) },
                         onClick = { onPlay(episode.item) }
