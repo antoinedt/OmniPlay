@@ -86,7 +86,11 @@ fun PlayerOverlay(
     findSubtitles: suspend () -> List<ExoMediaItem.SubtitleConfiguration> = { emptyList() },
     /** The next episode, offered (and started after a countdown) when this one ends. */
     nextItem: MediaItem? = null,
-    onPlayNext: (MediaItem) -> Unit = {}
+    onPlayNext: (MediaItem) -> Unit = {},
+    /** Audio and subtitles picked before playing (the movie screen); null = the usual ones. */
+    tracks: com.omniplay.app.playback.TrackChoice? = null,
+    /** From the beginning, whatever position is saved. */
+    startOver: Boolean = false
 ) {
     val context = LocalContext.current
     val diagnostics = remember { PlaybackDiagnostics() }
@@ -121,7 +125,7 @@ fun PlayerOverlay(
     val resume = remember { com.omniplay.app.playback.ResumeStore(context) }
     var resumedAt by remember { mutableStateOf<Long?>(null) }
     LaunchedEffect(player) {
-        val savedPosition = async { resume.load(item) }
+        val savedPosition = async { if (startOver) null else resume.load(item) }
         // Subtitle files are looked for first (they're part of what gets prepared); the subtitle
         // language picked last time is shown again when there is one.
         val subtitles = withTimeoutOrNull(SUBTITLE_WAIT_MS) { findSubtitles() }.orEmpty()
@@ -129,6 +133,7 @@ fun PlayerOverlay(
         if (preferred != null && preferred != "off") {
             player.trackSelectionParameters = player.trackSelectionParameters.buildUpon().setPreferredTextLanguage(preferred).build()
         }
+        if (tracks != null) player.trackSelectionParameters = tracks.prepare(player.trackSelectionParameters)
         player.setMediaItem(ExoMediaItem.Builder().setUri(streamUrl).setSubtitleConfigurations(subtitles).build())
         player.prepare()
         savedPosition.await()?.let { at ->
@@ -157,6 +162,20 @@ fun PlayerOverlay(
                     ended = true
                     resume.markFinished(item)
                 }
+            }
+        }
+        player.addListener(listener)
+        onDispose { player.removeListener(listener) }
+    }
+    // The tracks picked before playing, as soon as the file's are known (before the listeners
+    // below, which leave a picked track alone).
+    DisposableEffect(player) {
+        var choice = tracks
+        val listener = object : Player.Listener {
+            override fun onTracksChanged(tracks: Tracks) {
+                if (tracks.isEmpty) return
+                choice?.let { player.trackSelectionParameters = it.select(tracks, player.trackSelectionParameters) }
+                choice = null
             }
         }
         player.addListener(listener)

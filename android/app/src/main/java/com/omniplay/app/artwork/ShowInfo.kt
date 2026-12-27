@@ -26,12 +26,8 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import okhttp3.OkHttpClient
-import okhttp3.Request
 import java.io.File
-import java.io.IOException
-import java.net.URLEncoder
 import java.security.MessageDigest
-import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 
 /** What TMDb says about one episode. */
@@ -91,8 +87,6 @@ private data class TvSeasonEpisode(
 @Serializable
 private data class TvSeason(val episodes: List<TvSeasonEpisode> = emptyList())
 
-private const val API = "https://api.themoviedb.org/3"
-private const val IMAGES = "https://image.tmdb.org/t/p"
 /** Files read at the same time from a share. */
 private const val SHARED_READS = 4
 private const val DAY = 24 * 60 * 60_000L
@@ -107,7 +101,8 @@ private val TRAILING_YEAR = Regex("""^(.*\S)[\s(\[]+((?:19|20)\d{2})[)\]]?$""")
  * language (English for whatever isn't translated). Kept on this device, one file per show, so a
  * show opens at once and offline. A season is a single request, however many episodes it has.
  */
-class ShowInfoStore(context: Context, private val httpClient: OkHttpClient = OkHttpClient()) {
+class ShowInfoStore(context: Context, httpClient: OkHttpClient = OkHttpClient()) {
+    private val tmdb = TmdbClient(httpClient)
     private val json = Json { ignoreUnknownKeys = true }
     private val dir = File(context.filesDir, "shows")
     private val locks = ConcurrentHashMap<String, Mutex>()
@@ -146,7 +141,7 @@ class ShowInfoStore(context: Context, private val httpClient: OkHttpClient = OkH
                 return@withLock
             }
             // Another show than the one saved here: start over.
-            val base = saved?.takeIf { it.tmdbId == about.tmdbId } ?: ShowInfo(about.tmdbId, languages().first(), now)
+            val base = saved?.takeIf { it.tmdbId == about.tmdbId } ?: ShowInfo(about.tmdbId, tmdb.languages().first(), now)
             save(
                 key,
                 base.copy(
@@ -206,7 +201,7 @@ class ShowInfoStore(context: Context, private val httpClient: OkHttpClient = OkH
     }
 
     private fun refresh(saved: ShowInfo?, show: String, year: String?, episodes: Set<Pair<Int, Int>>, apiKey: String, maxAge: Long): ShowInfo? {
-        val languages = languages()
+        val languages = tmdb.languages()
         val now = System.currentTimeMillis()
         val age = now - (saved?.fetchedAt ?: 0L)
         val described = saved.described()
@@ -229,12 +224,12 @@ class ShowInfoStore(context: Context, private val httpClient: OkHttpClient = OkH
         val id = knownId ?: findShow(show, year, apiKey) ?: return null
         var info = ShowInfo(tmdbId = id, language = languages.first(), fetchedAt = now)
         for (language in languages) {
-            val d = request<TvDetails>("/tv/$id", apiKey, "language" to language) ?: break
+            val d = tmdb.request<TvDetails>("/tv/$id", apiKey, "language" to language) ?: break
             info = info.copy(
                 year = info.year ?: d.first_air_date?.take(4)?.ifBlank { null },
                 genres = info.genres.ifEmpty { d.genres.mapNotNull { it.name?.ifBlank { null } } },
                 overview = info.overview ?: d.overview?.trim()?.ifEmpty { null },
-                backdropUrl = info.backdropUrl ?: d.backdrop_path?.let { "$IMAGES/w1280$it" }
+                backdropUrl = info.backdropUrl ?: d.backdrop_path?.let { "$TMDB_IMAGES/w1280$it" }
             )
             if (info.overview != null && info.genres.isNotEmpty()) break
         }
@@ -248,7 +243,7 @@ class ShowInfoStore(context: Context, private val httpClient: OkHttpClient = OkH
         val name = dated?.groupValues?.get(1) ?: show.trim()
         val from = dated?.groupValues?.get(2) ?: year
         fun search(query: String, vararg more: Pair<String, String>) =
-            request<TvSearchHits>("/search/tv", apiKey, "query" to query, *more)?.results.orEmpty()
+            tmdb.request<TvSearchHits>("/search/tv", apiKey, "query" to query, *more)?.results.orEmpty()
         val hits = (if (from != null) search(name, "first_air_date_year" to from) else emptyList())
             .ifEmpty { search(name) }
             .ifEmpty { if (dated != null) search(show.trim()) else emptyList() }
@@ -259,36 +254,19 @@ class ShowInfoStore(context: Context, private val httpClient: OkHttpClient = OkH
     private fun fetchSeason(id: Long, season: Int, apiKey: String, languages: List<String>): List<EpisodeDetails> {
         val found = sortedMapOf<Int, EpisodeDetails>()
         for (language in languages) {
-            val s = request<TvSeason>("/tv/$id/season/$season", apiKey, "language" to language) ?: break
+            val s = tmdb.request<TvSeason>("/tv/$id/season/$season", apiKey, "language" to language) ?: break
             for (e in s.episodes) {
                 val had = found[e.episode_number]
                 found[e.episode_number] = EpisodeDetails(
                     season, e.episode_number,
                     name = had?.name ?: e.name?.trim()?.takeIf { it.isNotEmpty() && !GENERIC_EPISODE_NAME.matches(it) },
                     overview = had?.overview ?: e.overview?.trim()?.ifEmpty { null },
-                    stillUrl = had?.stillUrl ?: e.still_path?.let { "$IMAGES/w500$it" }
+                    stillUrl = had?.stillUrl ?: e.still_path?.let { "$TMDB_IMAGES/w500$it" }
                 )
             }
             if (found.values.all { it.name != null && it.overview != null }) break
         }
         return found.values.toList()
-    }
-
-    /** The device's language as "fr-CA", then "fr", then English. */
-    private fun languages(): List<String> {
-        val locale = Locale.getDefault()
-        val regional = if (locale.country.isEmpty()) locale.language else "${locale.language}-${locale.country}"
-        return listOf(regional, locale.language, "en-US").filter { it.isNotEmpty() && it != "en" }.distinct()
-    }
-
-    /** Null when TMDb has no such page (404). */
-    private inline fun <reified T> request(path: String, apiKey: String, vararg params: Pair<String, String>): T? {
-        val query = (listOf("api_key" to apiKey) + params).joinToString("&") { (k, v) -> "$k=${URLEncoder.encode(v, "UTF-8")}" }
-        return httpClient.newCall(Request.Builder().url("$API$path?$query").build()).execute().use { response ->
-            if (response.code == 404) return null
-            if (!response.isSuccessful) throw IOException("HTTP ${response.code}")
-            json.decodeFromString<T>(response.body?.string() ?: throw IOException("Empty response body"))
-        }
     }
 
     private fun save(key: String, info: ShowInfo) {

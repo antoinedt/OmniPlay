@@ -1,5 +1,6 @@
 import { searchKey } from "../../shared/episodes.js";
 import type { SharedShow } from "../../shared/types.js";
+import { languagesOf, TMDB_IMAGES as IMAGES, tmdbRequest } from "./tmdb.js";
 
 /** What TMDb says about one episode. */
 export interface EpisodeDetails {
@@ -25,18 +26,9 @@ interface TvSeason {
   episodes?: { episode_number: number; name?: string; overview?: string; still_path?: string | null }[];
 }
 
-const API = "https://api.themoviedb.org/3";
-const IMAGES = "https://image.tmdb.org/t/p";
 /** TMDb's stand-in when an episode has no name in that language: "Episode 3", "Épisode 3"... */
 const GENERIC_EPISODE_NAME = /^\p{L}+\.?\s*\d+$/u;
 const TRAILING_YEAR = /^(.*\S)[\s([]+((?:19|20)\d{2})[)\]]?$/;
-
-/** This PC's language as "fr-CA", then "fr", then English. */
-function languagesOf(locale: string): string[] {
-  const { language, region } = new Intl.Locale(locale);
-  const regional = region ? `${language}-${region}` : language;
-  return [...new Set([regional, language, "en-US"])].filter((l) => l !== "en");
-}
 
 /**
  * Descriptions, genres and pictures of TV shows and their episodes, from TMDb, in this PC's
@@ -50,7 +42,7 @@ export class ShowLookup {
   constructor(
     private readonly apiKey: string,
     private readonly signal?: AbortSignal,
-    locale: string = Intl.DateTimeFormat().resolvedOptions().locale
+    locale?: string
   ) {
     this.languages = languagesOf(locale);
   }
@@ -124,11 +116,7 @@ export class ShowLookup {
     return found;
   }
 
-  /** Null when TMDb has no such page (404). */
-  private async request<T>(path: string, params: Record<string, string>): Promise<T | null> {
-    const res = await fetch(`${API}${path}?${new URLSearchParams({ api_key: this.apiKey, ...params })}`, { signal: this.signal });
-    if (res.status === 404) return null;
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    return (await res.json()) as T;
+  private request<T>(path: string, params: Record<string, string>): Promise<T | null> {
+    return tmdbRequest<T>(path, params, this.apiKey, this.signal);
   }
 }

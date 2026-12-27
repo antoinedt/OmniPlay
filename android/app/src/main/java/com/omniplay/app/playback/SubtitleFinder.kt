@@ -31,11 +31,7 @@ object SubtitleFinder {
         withContext(Dispatchers.IO) {
             if (item.kind != MediaKind.VIDEO) return@withContext emptyList()
             runCatching {
-                val source = when {
-                    item.sourceType == MediaSourceType.NETWORK && share != null -> smbSource(share, item)
-                    item.sourceType == MediaSourceType.LOCAL && folder != null -> treeSource(context, folder, item)
-                    else -> null
-                } ?: return@runCatching emptyList()
+                val source = sourceOf(context, item, share, folder) ?: return@runCatching emptyList()
                 val found = SubtitleMatch.find(item.name, source.list)
                 if (found.isEmpty()) return@runCatching emptyList()
                 val dir = File(context.cacheDir, "subtitles").apply {
@@ -52,7 +48,7 @@ object SubtitleFinder {
                             .setMimeType(mimeTypeOf(f.extension))
                             .setLanguage(f.language.ifEmpty { null })
                             .setLabel(f.label)
-                            .setId("external:${f.relPath}")
+                            .setId(idOf(f))
                             .build()
                     }.onFailure { AppLog.log("subtitles", "${item.name}: couldn't read ${f.relPath}: ${it.message}") }.getOrNull()
                 }.also { subs ->
@@ -60,6 +56,22 @@ object SubtitleFinder {
                 }
             }.onFailure { AppLog.log("subtitles", "${item.name}: ${it.message}") }.getOrDefault(emptyList())
         }
+
+    /** The same subtitle files, only listed (nothing is copied): what the movie screen offers. */
+    suspend fun list(context: Context, item: MediaItem, share: NetworkShare?, folder: LocalFolder?): List<TrackOption> =
+        withContext(Dispatchers.IO) {
+            runCatching { sourceOf(context, item, share, folder)?.let { SubtitleMatch.find(item.name, it.list) } }
+                .onFailure { AppLog.log("subtitles", "${item.name}: ${it.message}") }.getOrNull().orEmpty()
+                .map { TrackOption(idOf(it), it.label, it.language.ifEmpty { null }, isForced = it.label.contains("forced", ignoreCase = true)) }
+        }
+
+    private fun idOf(file: SubtitleMatch.Found) = "external:${file.relPath}"
+
+    private fun sourceOf(context: Context, item: MediaItem, share: NetworkShare?, folder: LocalFolder?): Source? = when {
+        item.sourceType == MediaSourceType.NETWORK && share != null -> smbSource(share, item)
+        item.sourceType == MediaSourceType.LOCAL && folder != null -> treeSource(context, folder, item)
+        else -> null
+    }
 
     private fun mimeTypeOf(extension: String): String = when (extension) {
         "vtt" -> MimeTypes.TEXT_VTT

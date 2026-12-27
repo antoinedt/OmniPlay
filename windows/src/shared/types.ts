@@ -69,6 +69,8 @@ export interface MediaMetadata {
   overview?: string;
   stillUrl?: string;
   show?: SharedShow;
+  /** A movie's description, cast and so on (from TMDb): the TV's movie screen reads it here. */
+  movie?: SharedMovie;
 }
 
 /** What TMDb says about a show, kept in each of its episodes' sidecar files. */
@@ -78,6 +80,26 @@ export interface SharedShow {
   genres: string[];
   overview?: string;
   backdropUrl?: string;
+}
+
+/** What TMDb says about a movie, kept in its sidecar file. */
+export interface SharedMovie {
+  tmdbId: number;
+  title?: string;
+  year?: string;
+  genres: string[];
+  overview?: string;
+  backdropUrl?: string;
+  runtimeMinutes?: number;
+  cast: SharedPerson[];
+  crew: SharedPerson[];
+}
+
+export interface SharedPerson {
+  name: string;
+  /** The character played, or the job(s) on the crew. */
+  role?: string;
+  photoUrl?: string;
 }
 
 export interface LocalFolder {

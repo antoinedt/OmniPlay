@@ -155,7 +155,7 @@ fun displayTitle(item: MediaItem): String {
     return item.title ?: cleanTitle(item)
 }
 
-private fun displayYear(item: MediaItem): String? =
+internal fun displayYear(item: MediaItem): String? =
     item.year ?: if (episodeInfo(item) != null) null else YEAR.find(item.name)?.value
 
 private fun timeLeft(e: ResumeStore.Entry): String =
@@ -247,8 +247,8 @@ private fun buildRows(all: List<MediaItem>, resume: List<ResumeStore.Entry>, fin
 
 /**
  * The Library's home in the Cinema style: rows — On now (TV), Continue watching, Next up, Recently
- * added, Shows, Movies, Music. A poster plays (or, for a show, lists its episodes); on a TV the
- * focused poster grows with a coral outline.
+ * added, Shows, Movies, Music. A poster plays (or, for a show, lists its episodes); on a TV shows
+ * and movies open their own screen, and the focused poster grows with a coral outline.
  */
 @Composable
 fun CinemaHome(
@@ -260,6 +260,8 @@ fun CinemaHome(
     onPlay: (MediaItem) -> Unit,
     /** A show's poster: its screen on a TV, a search for its episodes on a phone. */
     onOpenShow: (String) -> Unit,
+    /** A movie's poster: its screen on a TV; null = it plays (a phone). */
+    onOpenMovie: ((MediaItem) -> Unit)? = null,
     modifier: Modifier = Modifier,
     /** What's on now on the last channels you watched ("On now", the first row). */
     nowOn: List<com.omniplay.app.tv.TvGuideController.NowOn> = emptyList(),
@@ -279,6 +281,8 @@ fun CinemaHome(
     savedStations: List<com.omniplay.app.audio.RadioStation> = emptyList(),
     /** Back from this show's screen: its poster takes the focus again. */
     returnToShow: String? = null,
+    /** The same for a movie (its id), in the row it was opened from. */
+    returnToMovie: String? = null,
     onReturned: () -> Unit = {}
 ) {
     val audioPlayer = com.omniplay.app.di.ServiceLocator.audioPlayer
@@ -364,9 +368,16 @@ fun CinemaHome(
         }
     }
 
+    // The row the movie was opened from: it can be in both Recently added and Movies.
+    var movieRow by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf("") }
+    fun open(item: MediaItem, row: String) {
+        if (onOpenMovie == null || episodeInfo(item) != null) return onPlay(item)
+        movieRow = row
+        onOpenMovie(item)
+    }
     val showFocus = remember { androidx.compose.ui.focus.FocusRequester() }
-    androidx.compose.runtime.LaunchedEffect(returnToShow) {
-        if (returnToShow == null) return@LaunchedEffect
+    androidx.compose.runtime.LaunchedEffect(returnToShow, returnToMovie) {
+        if (returnToShow == null && returnToMovie == null) return@LaunchedEffect
         repeat(10) {
             androidx.compose.runtime.withFrameNanos { }
             if (runCatching { showFocus.requestFocus() }.isSuccess) return@repeat
@@ -393,7 +404,7 @@ fun CinemaHome(
         }
         if (ready.recent.isNotEmpty()) item(key = "recent") {
             PosterRow("Recently added") {
-                items(ready.recent, key = { it.id }) { item -> Poster(item, displayTitle(item), displayYear(item), width = posterWidth, onLongClick = { onEdit(item) }) { onPlay(item) } }
+                items(ready.recent, key = { it.id }) { item -> Poster(item, displayTitle(item), displayYear(item), width = posterWidth, focusRequester = showFocus.takeIf { item.id == returnToMovie && movieRow == "recent" }, onLongClick = { onEdit(item) }) { open(item, "recent") } }
             }
         }
         if (ready.shows.isNotEmpty()) item(key = "shows") {
@@ -405,7 +416,7 @@ fun CinemaHome(
         }
         if (ready.movies.isNotEmpty()) item(key = "movies") {
             PosterRow("Movies") {
-                items(ready.movies, key = { it.id }) { item -> Poster(item, displayTitle(item), displayYear(item), width = posterWidth, onLongClick = { onEdit(item) }) { onPlay(item) } }
+                items(ready.movies, key = { it.id }) { item -> Poster(item, displayTitle(item), displayYear(item), width = posterWidth, focusRequester = showFocus.takeIf { item.id == returnToMovie && movieRow == "movies" }, onLongClick = { onEdit(item) }) { open(item, "movies") } }
             }
         }
         if (ready.music.isNotEmpty()) item(key = "music") {

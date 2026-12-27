@@ -5,6 +5,7 @@ import type { FetchSources, MediaItem, MediaMetadata, NetworkShare, ScanLogEntry
 import { fetchAlbumArtFromMusicBrainz, fetchArtworkFromTmdb, fetchMetadataFromItunes, guessTitle, fetchTvFromTmdb, searchItunesShow } from "../artwork/artworkFetcher.js";
 import { episodeCode, episodeOf, type EpisodeInfo } from "../../shared/episodes.js";
 import { ShowLookup } from "../artwork/showInfo.js";
+import { lookupMovie, movieNames } from "../artwork/movieInfo.js";
 import { readNetworkSidecar, relPathFromMediaPath, writeNetworkSidecar } from "../network/smbClient.js";
 import { ensureStreamServer, registerStream, unregisterStream } from "../network/streamServer.js";
 import { probeDurationSeconds } from "./durationProbe.js";
@@ -282,6 +283,18 @@ async function buildMetadata(
       } catch (err) {
         log({ step: "Video frame", result: "error", detail: (err as Error).message });
       }
+    }
+  }
+
+  // Its description, cast and so on, for the TV's movie screen (looked up even when another source
+  // gave the artwork).
+  if (item.kind === "video" && tmdbApiKey && sources.tmdb && !signal?.aborted) {
+    try {
+      const movie = await lookupMovie(movieNames(item), existingYear ?? guessed.year, tmdbApiKey, signal);
+      if (movie) metadata.movie = movie;
+      log({ step: "TMDb", result: movie?.overview ? "found" : "not-found", detail: "description" });
+    } catch (err) {
+      log({ step: "TMDb", result: "error", detail: `description: ${(err as Error).message}` });
     }
   }
 

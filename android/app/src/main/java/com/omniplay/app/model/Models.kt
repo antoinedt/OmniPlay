@@ -142,8 +142,28 @@ data class MediaMetadata(
     /** The episode's description and picture, and its show's info (from TMDb), for the TV show screen. */
     val overview: String? = null,
     val stillUrl: String? = null,
-    val show: SharedShow? = null
+    val show: SharedShow? = null,
+    /** A movie's description, cast and so on (from TMDb), for the TV movie screen. */
+    val movie: SharedMovie? = null
 )
+
+/** What TMDb says about a movie, kept in its sidecar file. */
+@Serializable
+data class SharedMovie(
+    val tmdbId: Long,
+    val title: String? = null,
+    val year: String? = null,
+    val genres: List<String> = emptyList(),
+    val overview: String? = null,
+    val backdropUrl: String? = null,
+    val runtimeMinutes: Int? = null,
+    val cast: List<SharedPerson> = emptyList(),
+    val crew: List<SharedPerson> = emptyList()
+)
+
+/** [role]: the character played, or the job(s) on the crew. */
+@Serializable
+data class SharedPerson(val name: String, val role: String? = null, val photoUrl: String? = null)
 
 /** What TMDb says about a show, kept in each of its episodes' sidecar files. */
 @Serializable

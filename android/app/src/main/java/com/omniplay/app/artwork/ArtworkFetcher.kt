@@ -164,6 +164,7 @@ private data class MusicBrainzNamedResponse(val releases: List<MusicBrainzNamedR
 class ArtworkFetcher(
     private val appContext: Context,
     private val shows: ShowInfoStore,
+    private val movies: MovieInfoStore,
     private val httpClient: OkHttpClient = OkHttpClient()
 ) {
     private val json = Json { ignoreUnknownKeys = true }
@@ -545,11 +546,24 @@ class ArtworkFetcher(
             }
         }
 
+        // Its description, cast and so on, for the TV movie screen (looked up even when another
+        // source gave the artwork).
+        var movie: com.omniplay.app.model.SharedMovie? = null
+        if (item.kind == MediaKind.VIDEO && tmdbApiKey.isNotBlank() && sources.tmdb) {
+            try {
+                movie = movies.fetch(item, existingYear, tmdbApiKey)
+                log += ScanLogEntry("TMDb", if (movie?.overview != null) "found" else "not-found", "description")
+            } catch (e: Exception) {
+                log += ScanLogEntry("TMDb", "error", "description: ${e.message}")
+            }
+        }
+
         return MediaMetadata(
             title = title ?: guessedTitle.ifBlank { null },
             year = year ?: guessedYear,
             artworkUrl = artworkUrl,
-            infoFetched = true
+            infoFetched = true,
+            movie = movie
         )
     }
 

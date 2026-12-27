@@ -162,6 +162,12 @@ export function registerIpcHandlers(): void {
       const keepEpisodeTitle = sameEpisode(item, { ...item, ...nextEpisode });
       const edited = { ...item, ...nextEpisode, ...(edits.title !== undefined ? { title: edits.title || undefined } : {}) };
       const keepShowInfo = keepEpisodeTitle && searchKey(episodeOf(item)?.show ?? "") === searchKey(episodeOf(edited)?.show ?? "");
+      // The same for a movie given another title or year.
+      const keepMovie =
+        keepShowInfo &&
+        !episodeOf(edited) &&
+        (edits.title === undefined || searchKey(edits.title) === searchKey(item.title ?? "")) &&
+        (edits.year === undefined || edits.year.trim() === (item.year ?? ""));
       const mergedSidecar = {
         ...existingSidecar,
         title: edits.title !== undefined ? edits.title || undefined : existingSidecar.title,
@@ -174,7 +180,8 @@ export function registerIpcHandlers(): void {
         episode: edits.episode !== undefined ? edits.episode ?? undefined : existingSidecar.episode,
         episodeTitle: keepEpisodeTitle ? existingSidecar.episodeTitle ?? item.episodeTitle : undefined,
         // The descriptions are of the episode and show it was: gone once it's another one.
-        ...(keepShowInfo ? {} : { overview: undefined, stillUrl: undefined, show: undefined })
+        ...(keepShowInfo ? {} : { overview: undefined, stillUrl: undefined, show: undefined }),
+        ...(keepMovie ? {} : { movie: undefined })
       };
       await writeSidecar(item, mergedSidecar, networkShares).catch(() => {
         // Best-effort: a read-only share or a transient SMB error shouldn't block the edit from

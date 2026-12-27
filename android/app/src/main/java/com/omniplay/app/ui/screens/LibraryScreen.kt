@@ -312,6 +312,37 @@ fun LibraryScreen(
         )
         return
     }
+    // The same for a movie.
+    val openMovie by viewModel.openMovie.collectAsState()
+    var returnToMovie by remember { mutableStateOf<String?>(null) }
+    openMovie?.takeIf { isTv && !showFolders }?.let { id ->
+        fun back() {
+            returnToMovie = id
+            viewModel.closeMovie()
+        }
+        val movie = items.firstOrNull { it.id == id }
+        // Its file was removed, or made an episode in edit info.
+        if (movie == null || !isMovie(movie)) LaunchedEffect(id) { back() }
+        else androidx.compose.runtime.key(id) {
+            MovieScreen(
+                item = movie,
+                resume = resumeEntries,
+                tmdbApiKey = settings.tmdbApiKey,
+                shares = settings.networkShares,
+                active = playback == null,
+                readTracks = { viewModel.movieTracks(context, it) },
+                onPlay = { item, tracks, startOver ->
+                    when {
+                        castTarget != null -> viewModel.castItem(item)
+                        item.sourceType == MediaSourceType.NETWORK -> viewModel.playNetworkItem(item, tracks, startOver)
+                        else -> viewModel.playLocalItem(context, item, tracks, startOver)
+                    }
+                },
+                onBack = ::back
+            )
+        }
+        return
+    }
 
     Column(Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = if (isTv) 8.dp else 12.dp)) {
         // The library re-reads its folders and shares in the background (at launch, and after a
@@ -352,8 +383,13 @@ fun LibraryScreen(
                 onOpenGuide = onOpenTv,
                 onPlay = playFromHome,
                 onOpenShow = { show -> if (isTv) viewModel.openShow(show) else onSearchTextChange(show) },
+                onOpenMovie = if (isTv) viewModel::openMovie else null,
                 returnToShow = returnToShow,
-                onReturned = { returnToShow = null },
+                returnToMovie = returnToMovie,
+                onReturned = {
+                    returnToShow = null
+                    returnToMovie = null
+                },
                 onEdit = { homeEditing = it },
                 onOpenFolderOf = { song ->
                     viewModel.openFolder(com.omniplay.app.ui.components.segmentsForItem(song, settings))

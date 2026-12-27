@@ -346,9 +346,10 @@ private fun OmniPlayApp(
         // TV: the menu is a labelled rail on the left; each screen keeps its own controls.
         Scaffold(snackbarHost = { SnackbarHost(snackbarHostState) }) { padding ->
             Row(Modifier.padding(padding).fillMaxSize()) {
-                // A show's screen covers the menu too (Back returns to Home).
+                // A show's or movie's screen covers the menu too (Back returns to Home).
                 val openShow by viewModel.openShow.collectAsState()
-                if (openShow == null || currentRoute != "home") NavigationRail(
+                val openMovie by viewModel.openMovie.collectAsState()
+                if ((openShow == null && openMovie == null) || currentRoute != "home") NavigationRail(
                     containerColor = androidx.compose.material3.MaterialTheme.colorScheme.surfaceContainerLow,
                     header = { MenuBrand(showName = false, modifier = Modifier.padding(top = 16.dp, bottom = 20.dp)) }
                 ) {
@@ -494,7 +495,9 @@ private fun OmniPlayApp(
                 onClose = { viewModel.stopPlayback() },
                 findSubtitles = { viewModel.findSubtitles(context, request.item) },
                 nextItem = next,
-                onPlayNext = { viewModel.playItem(context, it) }
+                onPlayNext = { viewModel.playItem(context, it) },
+                tracks = request.tracks,
+                startOver = request.startOver
             )
         }
     }
