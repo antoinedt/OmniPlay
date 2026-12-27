@@ -1,5 +1,6 @@
 import "./appPaths.js";
-import electronRuntime, { app, BrowserWindow, shell } from "electron";
+import electronRuntime, { app, BrowserWindow, ipcMain, shell } from "electron";
+import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { registerIpcHandlers } from "./ipc.js";
@@ -18,12 +19,37 @@ const isDev = process.env.NODE_ENV === "development";
 
 let mainWindow: BrowserWindow | null = null;
 
+// Full screen is remembered between launches (handy on a handheld or a TV), and `--fullscreen` on
+// the command line forces it (for a launcher's shortcut, e.g. Steam or Armoury Crate).
+const windowPrefsPath = () => path.join(app.getPath("userData"), "window.json");
+function savedFullScreen(): boolean {
+  try {
+    return JSON.parse(fs.readFileSync(windowPrefsPath(), "utf8")).fullScreen === true;
+  } catch {
+    return false;
+  }
+}
+function saveFullScreen(fullScreen: boolean): void {
+  try {
+    fs.writeFileSync(windowPrefsPath(), JSON.stringify({ fullScreen }));
+  } catch {
+    // not critical
+  }
+}
+
+ipcMain.handle("window:toggleFullScreen", () => {
+  if (!mainWindow) return false;
+  mainWindow.setFullScreen(!mainWindow.isFullScreen());
+  return mainWindow.isFullScreen();
+});
+
 function createWindow(): void {
   mainWindow = new BrowserWindow({
     width: 1280,
     height: 800,
     minWidth: 900,
     minHeight: 600,
+    fullscreen: process.argv.includes("--fullscreen") || savedFullScreen(),
     title: "OmniPlay",
     webPreferences: {
       preload: path.join(__dirname, "preload.cjs"),
@@ -46,6 +72,16 @@ function createWindow(): void {
   } else {
     void mainWindow.loadFile(path.join(__dirname, "../../dist/index.html"));
   }
+
+  mainWindow.on("enter-full-screen", () => saveFullScreen(true));
+  mainWindow.on("leave-full-screen", () => saveFullScreen(false));
+  // F11 toggles full screen too.
+  mainWindow.webContents.on("before-input-event", (event, input) => {
+    if (input.type === "keyDown" && input.key === "F11" && mainWindow) {
+      event.preventDefault();
+      mainWindow.setFullScreen(!mainWindow.isFullScreen());
+    }
+  });
 
   mainWindow.on("closed", () => {
     mainWindow = null;

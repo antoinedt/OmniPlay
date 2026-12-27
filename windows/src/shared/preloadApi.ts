@@ -29,6 +29,8 @@ import type {
 } from "./types.js";
 
 export interface PreloadApi {
+  /** Full screen on / off (remembered for the next launch); resolves to whether it's now on. */
+  toggleFullScreen(): Promise<boolean>;
   getSettings(): Promise<AppSettings>;
   /** Saves the free API key from themoviedb.org/settings/api, used by the TMDb artwork/year fallback for video items. An empty string disables that fallback (it's simply skipped). */
   updateTmdbApiKey(tmdbApiKey: string): Promise<void>;
