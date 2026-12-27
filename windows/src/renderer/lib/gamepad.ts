@@ -215,7 +215,21 @@ export function startGamepad(): void {
         target?.scrollBy({ top: ry * 24 });
       }
     }
-    requestAnimationFrame(frame);
+    // Keep polling only while a controller is connected and the window is shown.
+    if (pads.length > 0 && !document.hidden) requestAnimationFrame(frame);
+    else running = false;
   }
-  requestAnimationFrame(frame);
+
+  let running = false;
+  const start = () => {
+    if (running) return;
+    running = true;
+    requestAnimationFrame(frame);
+  };
+  // Polling starts when a controller connects (or is touched for the first time), not before.
+  window.addEventListener("gamepadconnected", start);
+  document.addEventListener("visibilitychange", () => {
+    if (!document.hidden && navigator.getGamepads && Array.from(navigator.getGamepads()).some((p) => p?.connected)) start();
+  });
+  if (navigator.getGamepads && Array.from(navigator.getGamepads()).some((p) => p?.connected)) start();
 }
