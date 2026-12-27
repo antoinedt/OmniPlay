@@ -78,7 +78,7 @@ jobs:
       - name: Build installer
         run: |
           npm run build
-          npx electron-builder --win nsis --x64 --publish never
+          npx electron-builder --win nsis zip --x64 --publish never
 
       - name: Publish release
         if: github.event_name != 'pull_request'
@@ -92,6 +92,11 @@ jobs:
             `omniplay-setup.exe` isn't code-signed, so Windows SmartScreen may say "Windows
             protected your PC": click "More info", then "Run anyway". Installing over a previous
             build keeps your settings and library.
+
+            `omniplay-windows.zip` is the same app without an installer: unzip it anywhere and run
+            `OmniPlay.exe`.
           prerelease: true
           target_commitish: ${{ github.sha }}
-          files: windows/release/omniplay-setup.exe
+          files: |
+            windows/release/omniplay-setup.exe
+            windows/release/omniplay-windows.zip
