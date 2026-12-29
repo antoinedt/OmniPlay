@@ -48,7 +48,9 @@ export default function TvPlayer({ channelId, channelName, onClose }: { channelI
             ? {
                 "com.widevine.alpha": {
                   videoRobustness: cfg.robustness,
-                  audioRobustness: cfg.robustness.startsWith("HW") ? "HW_SECURE_CRYPTO" : cfg.robustness || "SW_SECURE_CRYPTO",
+                  // Audio is licensed at the software level even when the picture uses the hardware
+                  // path: asking for hardware audio left channels silent.
+                  audioRobustness: "SW_SECURE_CRYPTO",
                   distinctiveIdentifierRequired: cfg.distinctiveIdentifier === "required",
                   persistentStateRequired: cfg.persistentState === "required"
                 }
@@ -63,8 +65,14 @@ export default function TvPlayer({ channelId, channelName, onClose }: { channelI
             request.body = new TextEncoder().encode(JSON.stringify({ token: stream.drmToken, drm_info: challenge, kid: stream.kid ?? "" }));
           });
         }
+        // Plain stereo AAC first: Chromium can't decode Dolby (ec-3 / ac-3) audio tracks.
+        player.configure({ preferredAudioCodecs: ["mp4a.40.2", "mp4a"], preferredAudioChannelCount: 2 });
         await player.load(stream.url);
         if (cancelled) return;
+        const active = player.getVariantTracks().find((t: any) => t.active);
+        console.log("TV audio:", active?.audioCodec, active?.channelsCount, "ch;", player.getVariantTracks().map((t: any) => t.audioCodec).filter((v: unknown, i: number, a: unknown[]) => a.indexOf(v) === i));
+        video.muted = false;
+        if (video.volume === 0) video.volume = 1;
         setLoading(false);
         void video.play().catch(() => undefined);
       } catch (e) {

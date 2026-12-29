@@ -22,8 +22,11 @@ files:
   - dist-electron/**
   - package.json
 win:
-  target: nsis
-  # Fixed name so the download link stays the same from one build to the next.
+  # The installer, plus a zip of the app to run without installing.
+  target: [nsis, zip]
+  # Fixed names so the download links stay the same from one build to the next.
+  artifactName: omniplay-windows.${ext}
+nsis:
   artifactName: omniplay-setup.${ext}
 mac:
   target: dmg

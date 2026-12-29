@@ -1428,3 +1428,7 @@ h1, h2 { font-family: var(--display); letter-spacing: -0.01em; }
 .audio-bar-play { min-width: 40px; }
 .app-content.has-audio { padding-bottom: 76px; }
 .cine-poster.is-audio .cine-poster-art { aspect-ratio: 1; }
+
+/* Moving with a game controller: whatever has focus gets a clear ring. */
+.gamepad-nav :focus { outline: 3px solid var(--accent); outline-offset: 2px; }
+.gamepad-nav .media-card:focus .media-card-art, .gamepad-nav .cine-poster:focus .cine-poster-art { box-shadow: 0 0 0 3px var(--accent); }
