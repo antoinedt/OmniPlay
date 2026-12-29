@@ -37,6 +37,8 @@ export interface MediaItem {
   /** Set in edit info: this is an episode of a show (the title is the show's name). */
   season?: number;
   episode?: number;
+  /** The episode's own name (from TMDb on Fetch), shown on its card as "S01E02 · Name". */
+  episodeTitle?: string;
   /**
    * Set (only in what the Library is sent) while this item comes from an earlier run and this
    * run's scan hasn't found it again yet — still scanning, or its folder/share couldn't be read.
@@ -61,6 +63,43 @@ export interface MediaMetadata {
   /** Season / episode set in edit info (shared with the other devices). */
   season?: number;
   episode?: number;
+  /** The episode's own name (from TMDb), for an episode (shared with the other devices). */
+  episodeTitle?: string;
+  /** The episode's description and picture, and its show's info (from TMDb): the TV's show screen reads them here. */
+  overview?: string;
+  stillUrl?: string;
+  show?: SharedShow;
+  /** A movie's description, cast and so on (from TMDb): the TV's movie screen reads it here. */
+  movie?: SharedMovie;
+}
+
+/** What TMDb says about a show, kept in each of its episodes' sidecar files. */
+export interface SharedShow {
+  tmdbId: number;
+  year?: string;
+  genres: string[];
+  overview?: string;
+  backdropUrl?: string;
+}
+
+/** What TMDb says about a movie, kept in its sidecar file. */
+export interface SharedMovie {
+  tmdbId: number;
+  title?: string;
+  year?: string;
+  genres: string[];
+  overview?: string;
+  backdropUrl?: string;
+  runtimeMinutes?: number;
+  cast: SharedPerson[];
+  crew: SharedPerson[];
+}
+
+export interface SharedPerson {
+  name: string;
+  /** The character played, or the job(s) on the crew. */
+  role?: string;
+  photoUrl?: string;
 }
 
 export interface LocalFolder {
@@ -206,6 +245,33 @@ export interface ScanProgressEvent {
 }
 
 /** An external subtitle file found next to a video (see shared/subtitles.ts), ready for a <track>. */
+/** A subtitle track stored inside a video file (its text arrives separately, as it's read). */
+export interface EmbeddedSubtitleTrack {
+  /** "Français canadien", "English (Forced)"… */
+  label: string;
+  /** ISO 639-1 code, "" when unknown. */
+  language: string;
+  /** "Track 3 in the video file". */
+  fileName: string;
+}
+
+/** A video's embedded subtitles: its tracks, and the cues read so far for each (same order). */
+export interface EmbeddedSubtitles {
+  /** Names this reading in later events and in stopEmbeddedSubtitles. */
+  key: string;
+  tracks: EmbeddedSubtitleTrack[];
+  cues: Array<Array<{ start: number; end: number; text: string }>>;
+  /** The whole file has been read. */
+  done: boolean;
+}
+
+/** More cues read since the last event (per track, same order as the tracks); done at the end. */
+export interface EmbeddedSubtitlesEvent {
+  key: string;
+  cues: Array<Array<{ start: number; end: number; text: string }>>;
+  done: boolean;
+}
+
 export interface SubtitleTrack {
   /** "English", "French (Forced)"… */
   label: string;

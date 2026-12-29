@@ -85,7 +85,9 @@ data class MediaItem(
     val titleEdited: Boolean = false,
     /** Set in edit info: this is an episode of a show (the title is the show's name). */
     val season: Int? = null,
-    val episode: Int? = null
+    val episode: Int? = null,
+    /** The episode's own name (from TMDb on Fetch), shown on its card as "S01E02 · Name". */
+    val episodeTitle: String? = null
 )
 
 /** Which lookups a Fetch may use (chosen in its options popup). */
@@ -131,10 +133,46 @@ data class MediaMetadata(
     /** Season / episode set in edit info (shared with the other devices). */
     val season: Int? = null,
     val episode: Int? = null,
+    /** The episode's own name (from TMDb), for an episode. */
+    val episodeTitle: String? = null,
     /** Where playback was left off (ms) — shared with the other apps through the sidecar file. */
     val resumePositionMs: Long? = null,
     /** When [resumePositionMs] was saved (ms since epoch); the newest wins. */
-    val resumeUpdatedAt: Long? = null
+    val resumeUpdatedAt: Long? = null,
+    /** The episode's description and picture, and its show's info (from TMDb), for the TV show screen. */
+    val overview: String? = null,
+    val stillUrl: String? = null,
+    val show: SharedShow? = null,
+    /** A movie's description, cast and so on (from TMDb), for the TV movie screen. */
+    val movie: SharedMovie? = null
+)
+
+/** What TMDb says about a movie, kept in its sidecar file. */
+@Serializable
+data class SharedMovie(
+    val tmdbId: Long,
+    val title: String? = null,
+    val year: String? = null,
+    val genres: List<String> = emptyList(),
+    val overview: String? = null,
+    val backdropUrl: String? = null,
+    val runtimeMinutes: Int? = null,
+    val cast: List<SharedPerson> = emptyList(),
+    val crew: List<SharedPerson> = emptyList()
+)
+
+/** [role]: the character played, or the job(s) on the crew. */
+@Serializable
+data class SharedPerson(val name: String, val role: String? = null, val photoUrl: String? = null)
+
+/** What TMDb says about a show, kept in each of its episodes' sidecar files. */
+@Serializable
+data class SharedShow(
+    val tmdbId: Long,
+    val year: String? = null,
+    val genres: List<String> = emptyList(),
+    val overview: String? = null,
+    val backdropUrl: String? = null
 )
 
 /** A user-picked device folder (SAF tree URI) to scope the local scan to. */

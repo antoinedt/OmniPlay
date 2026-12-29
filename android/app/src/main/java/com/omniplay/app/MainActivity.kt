@@ -17,6 +17,7 @@ import com.omniplay.app.update.AppUpdater
 import com.omniplay.app.update.UpdateState
 import android.Manifest
 import android.app.UiModeManager
+import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.res.Configuration
@@ -119,6 +120,9 @@ private fun MenuBrand(showName: Boolean, modifier: Modifier = Modifier) {
     }
 }
 
+private const val NO_FOLDER_PICKER =
+    "This device has no folder picker. With no folder added, OmniPlay finds the media on this device and its USB drives by itself; for other folders, add a network share."
+
 class MainActivity : ComponentActivity() {
 
     private val viewModel: LibraryViewModel by viewModels()
@@ -197,18 +201,22 @@ class MainActivity : ComponentActivity() {
                         OmniPlayApp(
                             viewModel = viewModel,
                             isTv = isTv,
-                            onPickFolder = { pickFolder.launch(null) },
+                            onPickFolder = { launchPicker(NO_FOLDER_PICKER) { pickFolder.launch(null) } },
                             onChangeFolder = { id ->
                                 pendingFolderEditId = id
-                                pickFolder.launch(null)
+                                launchPicker(NO_FOLDER_PICKER, onMissing = { pendingFolderEditId = null }) { pickFolder.launch(null) }
                             },
                             onOpenTorrentFile = { onPicked ->
                                 pendingTorrentPick = onPicked
-                                pickTorrentFile.launch(arrayOf("application/x-bittorrent", "application/octet-stream"))
+                                launchPicker("This device has no file picker, so a .torrent file can't be opened here. Paste a magnet link instead.", onMissing = { pendingTorrentPick = null }) {
+                                    pickTorrentFile.launch(arrayOf("application/x-bittorrent", "application/octet-stream"))
+                                }
                             },
                             onPickImage = { onPicked ->
                                 pendingImagePick = onPicked
-                                pickImage.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                                launchPicker("This device has no image picker.", onMissing = { pendingImagePick = null }) {
+                                    pickImage.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                                }
                             }
                         )
                     }
@@ -223,6 +231,17 @@ class MainActivity : ComponentActivity() {
         // Back from allowing "Install unknown apps": carry on with the update.
         if (AppUpdater.state.value is UpdateState.NeedsPermission && packageManager.canRequestPackageInstalls()) {
             AppUpdater.update(this)
+        }
+    }
+
+    /** Opens a system picker. Some TVs (e.g. Hisense Google TV) ship without any document picker,
+     *  so the launch throws: say so instead of crashing. */
+    private fun launchPicker(missingMessage: String, onMissing: () -> Unit = {}, launch: () -> Unit) {
+        try {
+            launch()
+        } catch (e: ActivityNotFoundException) {
+            onMissing()
+            viewModel.showMessage(missingMessage)
         }
     }
 
@@ -327,7 +346,10 @@ private fun OmniPlayApp(
         // TV: the menu is a labelled rail on the left; each screen keeps its own controls.
         Scaffold(snackbarHost = { SnackbarHost(snackbarHostState) }) { padding ->
             Row(Modifier.padding(padding).fillMaxSize()) {
-                NavigationRail(
+                // A show's or movie's screen covers the menu too (Back returns to Home).
+                val openShow by viewModel.openShow.collectAsState()
+                val openMovie by viewModel.openMovie.collectAsState()
+                if ((openShow == null && openMovie == null) || currentRoute != "home") NavigationRail(
                     containerColor = androidx.compose.material3.MaterialTheme.colorScheme.surfaceContainerLow,
                     header = { MenuBrand(showName = false, modifier = Modifier.padding(top = 16.dp, bottom = 20.dp)) }
                 ) {
@@ -473,7 +495,9 @@ private fun OmniPlayApp(
                 onClose = { viewModel.stopPlayback() },
                 findSubtitles = { viewModel.findSubtitles(context, request.item) },
                 nextItem = next,
-                onPlayNext = { viewModel.playItem(context, it) }
+                onPlayNext = { viewModel.playItem(context, it) },
+                tracks = request.tracks,
+                startOver = request.startOver
             )
         }
     }

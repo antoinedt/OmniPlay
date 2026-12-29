@@ -37,6 +37,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -74,6 +75,20 @@ fun episodeInfo(item: MediaItem): EpisodeInfo? {
     return episodeInfoOf(item.name)
 }
 
+/**
+ * Text as a search compares it: lower case, no accents, every run of dots, dashes, colons and
+ * other punctuation a single space ("The.Lord.of.the.Rings - The Rings of Power" →
+ * "the lord of the rings the rings of power"). Same rules as Windows.
+ */
+fun searchKey(text: String): String =
+    java.text.Normalizer.normalize(text, java.text.Normalizer.Form.NFD)
+        .replace(ACCENTS, "")
+        .lowercase()
+        .replace(NOT_WORD, " ")
+        .trim()
+private val ACCENTS = Regex("\\p{M}+")
+private val NOT_WORD = Regex("[^\\p{L}\\p{N}]+")
+
 /** Same, from a file name only. */
 fun episodeInfoOf(name: String): EpisodeInfo? {
     fun clean(raw: String) = raw.replace(GROUP_TAG, "").replace(Regex("[._]+"), " ").replace(Regex("\\s+"), " ").trim()
@@ -100,15 +115,47 @@ private fun cleanTitle(item: MediaItem): String {
     return title.replace(Regex("""^(19|20)\d{2}\s+(?=\S)"""), "").ifEmpty { title }
 }
 
+/** Where an episode's name stops in a release name: year, quality, source, codec, audio, language... */
+private val RELEASE_NOISE = Regex(
+    """[(\[]?\b(19\d{2}|20\d{2}|2160p|1080p|720p|576p|480p|4k|uhd|hdr\d*|x26[45]|h ?26[45]|hevc|avc|av1|10 ?bits?|""" +
+        """web|webrip|web-?dl|bluray|blu-ray|bdrip|brrip|dvdrip|hdtv|remux|repack|proper|internal|amzn|nf|dsnp|hmax|atvp|""" +
+        """aac\d?|e?-?ac3|ddp?\d?|dts|atmos|truehd|multi|vff|vfq|vfi|vf2?|vostfr|subfrench|truefrench|french|english|eng)\b""",
+    RegexOption.IGNORE_CASE
+)
+/** More episodes in the same file, right after the first: "E02", "-E02", "-02". */
+private val MORE_EPISODES = Regex("""^(?:-?E\d{1,3}\b|-\d{1,3}\b)+""", RegexOption.IGNORE_CASE)
+
+/**
+ * The episode's name a file name carries after its S01E02 ("Show.S01E02.The.Pilot.1080p.mkv" →
+ * "The Pilot"); null when there's none ("Show.S01E02.FRENCH.1080p.mkv").
+ */
+fun episodeNameOf(name: String): String? {
+    val base = name.substringBeforeLast('.')
+    val m = EPISODE.find(base) ?: EPISODE_X.find(base) ?: return null
+    val rest = base.substring(m.range.last + 1).replace(MORE_EPISODES, "").replace(Regex("[._]+"), " ")
+    val cut = RELEASE_NOISE.find(rest)?.range?.first ?: rest.length
+    return rest.substring(0, cut)
+        .replace(Regex("""^[\s\-–:|]+"""), "").replace(Regex("""[\s\-–:|(\[]+$"""), "")
+        .replace(Regex("\\s+"), " ")
+        .takeIf { it.isNotEmpty() && !it.all(Char::isDigit) }
+}
+
+/** An episode's card: "S01E02 · Its name" (TMDb's, else the file name's), or just "S01E02". */
+private fun episodeLabel(item: MediaItem, ep: EpisodeInfo): String {
+    val code = "S%02dE%02d".format(ep.season, ep.episode)
+    val name = item.episodeTitle?.trim()?.ifEmpty { null } ?: episodeNameOf(item.name)
+    return if (name != null) "$code · $name" else code
+}
+
 fun displayTitle(item: MediaItem): String {
-    // Season/episode set in edit info: "Title · S01E02".
-    if (item.season != null && item.episode != null) episodeInfo(item)?.let { return "${it.show} · S%02dE%02d".format(it.season, it.episode) }
+    // Season/episode set in edit info: "S01E02 · Episode name".
+    if (item.season != null && item.episode != null) episodeInfo(item)?.let { return episodeLabel(item, it) }
     if (item.titleEdited && !item.title.isNullOrBlank()) return item.title
-    episodeInfo(item)?.let { return "${it.show} · S%02dE%02d".format(it.season, it.episode) }
+    episodeInfo(item)?.let { return episodeLabel(item, it) }
     return item.title ?: cleanTitle(item)
 }
 
-private fun displayYear(item: MediaItem): String? =
+internal fun displayYear(item: MediaItem): String? =
     item.year ?: if (episodeInfo(item) != null) null else YEAR.find(item.name)?.value
 
 private fun timeLeft(e: ResumeStore.Entry): String =
@@ -117,7 +164,7 @@ private fun timeLeft(e: ResumeStore.Entry): String =
         if (left >= 60) "${left / 60} h ${left % 60} min left" else "$left min left"
     } else "Stopped at ${e.positionMs / 60_000} min"
 
-private fun placeholder(seed: String): Brush {
+internal fun titleGradient(seed: String): Brush {
     val hue = ((seed.hashCode().toLong() and 0xffffffffL) % 360).toFloat()
     return Brush.verticalGradient(listOf(Color.hsl(hue, 0.32f, 0.30f), Color.hsl((hue + 30f) % 360f, 0.40f, 0.09f)))
 }
@@ -147,7 +194,7 @@ private data class Rows(
  * One entry per file: the same file found in two places (e.g. a local folder and a share, same
  * name and size) shows once, preferring the local copy.
  */
-private fun distinctFiles(items: List<MediaItem>): List<MediaItem> =
+internal fun distinctFiles(items: List<MediaItem>): List<MediaItem> =
     items.groupBy { "${it.name.lowercase()}|${it.sizeBytes}" }
         .values.map { copies -> copies.firstOrNull { it.sourceType == com.omniplay.app.model.MediaSourceType.LOCAL } ?: copies.first() }
 
@@ -162,10 +209,10 @@ private fun buildRows(all: List<MediaItem>, resume: List<ResumeStore.Entry>, fin
     val seenShows = HashSet<String>()
     val nextUp = finished.mapNotNull { (name, _) ->
         val done = episodeInfoOf(name) ?: return@mapNotNull null
-        val show = done.show.lowercase()
+        val show = searchKey(done.show)
         if (!seenShows.add(show)) return@mapNotNull null
         episodes
-            .filter { (_, e) -> e.show.lowercase() == show && (e.season > done.season || (e.season == done.season && e.episode > done.episode)) }
+            .filter { (_, e) -> searchKey(e.show) == show && (e.season > done.season || (e.season == done.season && e.episode > done.episode)) }
             .minWithOrNull(compareBy({ it.second.season }, { it.second.episode }))
             ?.first?.takeIf { "${it.name.lowercase()}|${it.sizeBytes}" !in inProgress }
     }
@@ -175,7 +222,7 @@ private fun buildRows(all: List<MediaItem>, resume: List<ResumeStore.Entry>, fin
     for (v in videos) {
         val ep = episodeInfo(v)
         if (ep == null) { movies += v; continue }
-        val key = ep.show.lowercase()
+        val key = searchKey(ep.show)
         val prev = shows[key]
         shows[key] = if (prev == null) Triple(ep.show, v, 1)
         else Triple(prev.first, if (v.modifiedAtMillis > prev.second.modifiedAtMillis) v else prev.second, prev.third + 1)
@@ -200,8 +247,8 @@ private fun buildRows(all: List<MediaItem>, resume: List<ResumeStore.Entry>, fin
 
 /**
  * The Library's home in the Cinema style: rows — On now (TV), Continue watching, Next up, Recently
- * added, Shows, Movies, Music. A poster plays (or, for a show, lists its episodes); on a TV the
- * focused poster grows with a coral outline.
+ * added, Shows, Movies, Music. A poster plays (or, for a show, lists its episodes); on a TV shows
+ * and movies open their own screen, and the focused poster grows with a coral outline.
  */
 @Composable
 fun CinemaHome(
@@ -211,7 +258,10 @@ fun CinemaHome(
     /** Finished items (file name, when), newest first, for "Next up". */
     finished: List<Pair<String, Long>> = emptyList(),
     onPlay: (MediaItem) -> Unit,
-    onShowSearch: (String) -> Unit,
+    /** A show's poster: its screen on a TV, a search for its episodes on a phone. */
+    onOpenShow: (String) -> Unit,
+    /** A movie's poster: its screen on a TV; null = it plays (a phone). */
+    onOpenMovie: ((MediaItem) -> Unit)? = null,
     modifier: Modifier = Modifier,
     /** What's on now on the last channels you watched ("On now", the first row). */
     nowOn: List<com.omniplay.app.tv.TvGuideController.NowOn> = emptyList(),
@@ -228,7 +278,12 @@ fun CinemaHome(
     imageModel: (MediaItem) -> Any? = { null },
     /** Podcast episodes started and not finished (Audio), and the saved radio stations. */
     audioContinue: List<com.omniplay.app.audio.EpisodeProgress> = emptyList(),
-    savedStations: List<com.omniplay.app.audio.RadioStation> = emptyList()
+    savedStations: List<com.omniplay.app.audio.RadioStation> = emptyList(),
+    /** Back from this show's screen: its poster takes the focus again. */
+    returnToShow: String? = null,
+    /** The same for a movie (its id), in the row it was opened from. */
+    returnToMovie: String? = null,
+    onReturned: () -> Unit = {}
 ) {
     val audioPlayer = com.omniplay.app.di.ServiceLocator.audioPlayer
     // Grouping a big library takes a moment: done off the main thread so scrolling never stutters.
@@ -313,6 +368,23 @@ fun CinemaHome(
         }
     }
 
+    // The row the movie was opened from: it can be in both Recently added and Movies.
+    var movieRow by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf("") }
+    fun open(item: MediaItem, row: String) {
+        if (onOpenMovie == null || episodeInfo(item) != null) return onPlay(item)
+        movieRow = row
+        onOpenMovie(item)
+    }
+    val showFocus = remember { androidx.compose.ui.focus.FocusRequester() }
+    androidx.compose.runtime.LaunchedEffect(returnToShow, returnToMovie) {
+        if (returnToShow == null && returnToMovie == null) return@LaunchedEffect
+        repeat(10) {
+            androidx.compose.runtime.withFrameNanos { }
+            if (runCatching { showFocus.requestFocus() }.isSuccess) return@repeat
+        }
+        onReturned()
+    }
+
     LazyColumn(modifier, verticalArrangement = Arrangement.spacedBy(18.dp), contentPadding = PaddingValues(bottom = 24.dp)) {
         // One "Continue" row first: the last of each kind — live TV, a video, a podcast, radio, a game.
         if (continueCards.isNotEmpty()) item(key = "continue") {
@@ -332,19 +404,19 @@ fun CinemaHome(
         }
         if (ready.recent.isNotEmpty()) item(key = "recent") {
             PosterRow("Recently added") {
-                items(ready.recent, key = { it.id }) { item -> Poster(item, displayTitle(item), displayYear(item), width = posterWidth, onLongClick = { onEdit(item) }) { onPlay(item) } }
+                items(ready.recent, key = { it.id }) { item -> Poster(item, displayTitle(item), displayYear(item), width = posterWidth, focusRequester = showFocus.takeIf { item.id == returnToMovie && movieRow == "recent" }, onLongClick = { onEdit(item) }) { open(item, "recent") } }
             }
         }
         if (ready.shows.isNotEmpty()) item(key = "shows") {
             PosterRow("Shows") {
                 items(ready.shows, key = { it.first }) { (show, item, count) ->
-                    Poster(item, show, "Show · $count episode${if (count == 1) "" else "s"}", width = posterWidth, group = count) { onShowSearch(show) }
+                    Poster(item, show, "Show · $count episode${if (count == 1) "" else "s"}", width = posterWidth, group = count, focusRequester = showFocus.takeIf { show == returnToShow }) { onOpenShow(show) }
                 }
             }
         }
         if (ready.movies.isNotEmpty()) item(key = "movies") {
             PosterRow("Movies") {
-                items(ready.movies, key = { it.id }) { item -> Poster(item, displayTitle(item), displayYear(item), width = posterWidth, onLongClick = { onEdit(item) }) { onPlay(item) } }
+                items(ready.movies, key = { it.id }) { item -> Poster(item, displayTitle(item), displayYear(item), width = posterWidth, focusRequester = showFocus.takeIf { item.id == returnToMovie && movieRow == "movies" }, onLongClick = { onEdit(item) }) { open(item, "movies") } }
             }
         }
         if (ready.music.isNotEmpty()) item(key = "music") {
@@ -389,7 +461,7 @@ private fun AudioTile(title: String, sub: String, art: String?, progress: Float?
             Modifier.fillMaxWidth().aspectRatio(1f)
                 .scale(if (focused) 1.06f else 1f)
                 .clip(RoundedCornerShape(10.dp))
-                .background(placeholder(title))
+                .background(titleGradient(title))
                 .then(if (focused) Modifier.border(3.dp, Coral, RoundedCornerShape(10.dp)) else Modifier)
         ) {
             if (!art.isNullOrBlank()) AsyncImage(model = art, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
@@ -433,11 +505,13 @@ private fun Poster(
     model: Any? = item.artworkUrl,
     /** Top-right badge (none for a picture). */
     badge: String? = if (group != null) "📂 $group" else "▶",
+    focusRequester: androidx.compose.ui.focus.FocusRequester? = null,
     onClick: () -> Unit
 ) {
     var focused by remember { mutableStateOf(false) }
     Column(
         Modifier.width(width)
+            .then(if (focusRequester != null) Modifier.focusRequester(focusRequester) else Modifier)
             .onFocusChanged { focused = it.isFocused }
             .combinedClickable(onClick = onClick, onLongClick = onLongClick)
     ) {
@@ -451,7 +525,7 @@ private fun Poster(
             Modifier.fillMaxWidth().aspectRatio(2f / 3f)
                 .scale(if (focused) 1.06f else 1f)
                 .clip(RoundedCornerShape(10.dp))
-                .background(placeholder(label))
+                .background(titleGradient(label))
                 .then(if (focused) Modifier.border(3.dp, Coral, RoundedCornerShape(10.dp)) else Modifier)
         ) {
             if (model != null) {
@@ -521,7 +595,7 @@ private fun ContinueCardView(card: ContinueCard, width: androidx.compose.ui.unit
             Modifier.fillMaxWidth().aspectRatio(16f / 9f)
                 .scale(if (focused) 1.04f else 1f)
                 .clip(RoundedCornerShape(10.dp))
-                .background(placeholder(card.title))
+                .background(titleGradient(card.title))
                 .then(if (focused) Modifier.border(3.dp, Coral, RoundedCornerShape(10.dp)) else Modifier)
         ) {
             card.pictures.getOrNull(picture)?.let { url ->
@@ -572,7 +646,7 @@ private fun ChannelNowCard(
             Modifier.fillMaxWidth().aspectRatio(16f / 9f)
                 .scale(if (focused) 1.04f else 1f)
                 .clip(RoundedCornerShape(10.dp))
-                .background(placeholder(on.channel.name))
+                .background(titleGradient(on.channel.name))
                 .then(if (focused) Modifier.border(3.dp, Coral, RoundedCornerShape(10.dp)) else Modifier)
         ) {
             val picture = program?.imageUrl ?: on.channel.logoUrl

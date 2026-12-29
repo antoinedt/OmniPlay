@@ -281,6 +281,69 @@ fun LibraryScreen(
         }
     }
 
+    val playFromHome: (MediaItem) -> Unit = { item ->
+        when {
+            item.kind == MediaKind.GAME -> com.omniplay.app.games.Games.launch(context, item)
+            castTarget != null && item.kind != MediaKind.OTHER -> viewModel.castItem(item)
+            item.sourceType == MediaSourceType.NETWORK -> viewModel.playNetworkItem(item)
+            else -> viewModel.playLocalItem(context, item)
+        }
+    }
+
+    // TV: a show picked on Home has its own full screen. Home's scroll position is kept for Back.
+    val openShow by viewModel.openShow.collectAsState()
+    var returnToShow by remember { mutableStateOf<String?>(null) }
+    val homeState = androidx.compose.runtime.saveable.rememberSaveableStateHolder()
+    openShow?.takeIf { isTv && !showFolders }?.let { show ->
+        ShowScreen(
+            show = show,
+            items = items,
+            resume = resumeEntries,
+            finished = finishedEntries,
+            tmdbApiKey = settings.tmdbApiKey,
+            shares = settings.networkShares,
+            active = playback == null,
+            onPlay = playFromHome,
+            onEdit = { homeEditing = it },
+            onBack = {
+                returnToShow = show
+                viewModel.closeShow()
+            }
+        )
+        return
+    }
+    // The same for a movie.
+    val openMovie by viewModel.openMovie.collectAsState()
+    var returnToMovie by remember { mutableStateOf<String?>(null) }
+    openMovie?.takeIf { isTv && !showFolders }?.let { id ->
+        fun back() {
+            returnToMovie = id
+            viewModel.closeMovie()
+        }
+        val movie = items.firstOrNull { it.id == id }
+        // Its file was removed, or made an episode in edit info.
+        if (movie == null || !isMovie(movie)) LaunchedEffect(id) { back() }
+        else androidx.compose.runtime.key(id) {
+            MovieScreen(
+                item = movie,
+                resume = resumeEntries,
+                tmdbApiKey = settings.tmdbApiKey,
+                shares = settings.networkShares,
+                active = playback == null,
+                readTracks = { viewModel.movieTracks(context, it) },
+                onPlay = { item, tracks, startOver ->
+                    when {
+                        castTarget != null -> viewModel.castItem(item)
+                        item.sourceType == MediaSourceType.NETWORK -> viewModel.playNetworkItem(item, tracks, startOver)
+                        else -> viewModel.playLocalItem(context, item, tracks, startOver)
+                    }
+                },
+                onBack = ::back
+            )
+        }
+        return
+    }
+
     Column(Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = if (isTv) 8.dp else 12.dp)) {
         // The library re-reads its folders and shares in the background (at launch, and after a
         // scan/copy/download) and fills in as it goes.
@@ -307,7 +370,7 @@ fun LibraryScreen(
             // Back closes an open, empty search box first.
             androidx.activity.compose.BackHandler(enabled = !isTv && searchOpen) { viewModel.closeLibrarySearch() }
             val audioState by com.omniplay.app.di.ServiceLocator.audioLibrary.state.collectAsState()
-            com.omniplay.app.ui.components.CinemaHome(
+            homeState.SaveableStateProvider("home") { com.omniplay.app.ui.components.CinemaHome(
                 items = items,
                 resume = resumeEntries,
                 isTv = isTv,
@@ -318,15 +381,15 @@ fun LibraryScreen(
                     if (tvGuide.castTarget.value != null) tvGuide.castChannel(ch.id, ch.name) else tvGuide.watch(ch.id, ch.name)
                 },
                 onOpenGuide = onOpenTv,
-                onPlay = { item ->
-                    when {
-                        item.kind == MediaKind.GAME -> com.omniplay.app.games.Games.launch(context, item)
-                        castTarget != null && item.kind != MediaKind.OTHER -> viewModel.castItem(item)
-                        item.sourceType == MediaSourceType.NETWORK -> viewModel.playNetworkItem(item)
-                        else -> viewModel.playLocalItem(context, item)
-                    }
+                onPlay = playFromHome,
+                onOpenShow = { show -> if (isTv) viewModel.openShow(show) else onSearchTextChange(show) },
+                onOpenMovie = if (isTv) viewModel::openMovie else null,
+                returnToShow = returnToShow,
+                returnToMovie = returnToMovie,
+                onReturned = {
+                    returnToShow = null
+                    returnToMovie = null
                 },
-                onShowSearch = { show -> onSearchTextChange(show) },
                 onEdit = { homeEditing = it },
                 onOpenFolderOf = { song ->
                     viewModel.openFolder(com.omniplay.app.ui.components.segmentsForItem(song, settings))
@@ -337,7 +400,7 @@ fun LibraryScreen(
                 audioContinue = audioState.let { com.omniplay.app.di.ServiceLocator.audioLibrary.continueListening(it) },
                 savedStations = audioState.stations,
                 modifier = Modifier.weight(1f).fillMaxWidth()
-            )
+            ) }
         } else {
         // Came from Home (a show, or a search): Back — or this button — returns there.
         val fromHome = !showFolders && (filter.isNotBlank() || selectedTags.isNotEmpty())

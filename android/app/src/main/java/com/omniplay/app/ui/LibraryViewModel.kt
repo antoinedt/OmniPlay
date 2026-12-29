@@ -52,7 +52,11 @@ data class PlaybackRequest(
     val streamUrl: String,
     val dataSourceFactory: DataSource.Factory,
     /** Streams from an SMB share (the player shows network speed for these). */
-    val isNetwork: Boolean
+    val isNetwork: Boolean,
+    /** Picked on the movie screen; null = the player's usual tracks. */
+    val tracks: com.omniplay.app.playback.TrackChoice? = null,
+    /** From the beginning, whatever position is saved. */
+    val startOver: Boolean = false
 )
 
 class LibraryViewModel : ViewModel() {
@@ -179,6 +183,18 @@ class LibraryViewModel : ViewModel() {
     val openFolderPath: StateFlow<List<String>?> = _openFolderPath.asStateFlow()
     fun openFolder(path: List<String>) { _openFolderPath.value = path }
     fun folderOpened() { _openFolderPath.value = null }
+
+    /** TV: the show whose screen is open (null = none). It takes the whole screen, menu included. */
+    private val _openShow = MutableStateFlow<String?>(null)
+    val openShow: StateFlow<String?> = _openShow.asStateFlow()
+    fun openShow(show: String) { _openShow.value = show }
+    fun closeShow() { _openShow.value = null }
+
+    /** TV: the movie whose screen is open, by item id (null = none). Full screen too. */
+    private val _openMovie = MutableStateFlow<String?>(null)
+    val openMovie: StateFlow<String?> = _openMovie.asStateFlow()
+    fun openMovie(item: MediaItem) { _openMovie.value = item.id }
+    fun closeMovie() { _openMovie.value = null }
 
     fun toggleLibrarySearch() { _librarySearchOpen.value = !_librarySearchOpen.value }
     fun closeLibrarySearch() { _librarySearchOpen.value = false }
@@ -511,12 +527,14 @@ class LibraryViewModel : ViewModel() {
                             else {
                                 val t = typed.title?.trim().orEmpty()
                                 val both = typed.season != null && typed.episode != null
-                                cur.copy(
+                                val next = cur.copy(
                                     title = t.ifEmpty { null },
                                     titleEdited = t.isNotEmpty() && (cur.titleEdited || t != (cur.title ?: "")),
                                     season = if (both) typed.season else null,
                                     episode = if (both) typed.episode else null
                                 )
+                                // Another episode now: its old name goes (the fetch finds the new one).
+                                if (sameEpisode(cur, next)) next else next.copy(episodeTitle = null)
                             }
                         }
                     }
@@ -574,6 +592,7 @@ class LibraryViewModel : ViewModel() {
                             if (com.omniplay.app.artwork.guessTitle(item.name).episode != null) it.year else (it.year ?: item.year)
                         } else (item.year ?: it.year),
                         tags = item.tags.ifEmpty { it.tags },
+                        episodeTitle = if (force) (it.episodeTitle ?: item.episodeTitle) else (item.episodeTitle ?: it.episodeTitle),
                         infoFetched = true
                     )
                 } ?: item
@@ -615,6 +634,7 @@ class LibraryViewModel : ViewModel() {
     fun clearItemMetadata(item: MediaItem) {
         viewModelScope.launch {
             val cleared = item.copy(title = null, year = null, tags = emptyList(), artworkUrl = null, infoFetched = false)
+            ServiceLocator.movieInfo.forget(item.id)
             if (item.sourceType == MediaSourceType.LOCAL) {
                 _localItems.value = _localItems.value.map { if (it.id == item.id) cleared else it }
             } else {
@@ -791,18 +811,42 @@ class LibraryViewModel : ViewModel() {
     }
 
     /** Network items stream live in-app (see SmbDataSource) instead of being handed off. */
-    fun playNetworkItem(item: MediaItem) {
+    fun playNetworkItem(item: MediaItem, tracks: com.omniplay.app.playback.TrackChoice? = null, startOver: Boolean = false) {
         viewModelScope.launch {
             val share = item.shareId?.let { settingsRepo.shareById(it) }
             if (share == null) {
                 _errorMessage.value = "Network share for this item is no longer configured."
                 return@launch
             }
-            val relPath = item.path.removePrefix("smb://${share.id}/")
-            val streamUrl = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { SmbContextFactory.urlFor(share, relPath) }
-            val factory = SmbDataSource.Factory(SmbContextFactory.contextFor(share))
-            _playback.value = PlaybackRequest(item, streamUrl, factory, isNetwork = true)
+            val (streamUrl, factory) = streamOf(item, share)
+            _playback.value = PlaybackRequest(item, streamUrl, factory, isNetwork = true, tracks = tracks, startOver = startOver)
         }
+    }
+
+    @OptIn(UnstableApi::class)
+    private suspend fun streamOf(item: MediaItem, share: NetworkShare): Pair<String, DataSource.Factory> {
+        val relPath = item.path.removePrefix("smb://${share.id}/")
+        val url = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { SmbContextFactory.urlFor(share, relPath) }
+        return url to SmbDataSource.Factory(SmbContextFactory.contextFor(share))
+    }
+
+    private val tracksRead = java.util.concurrent.ConcurrentHashMap<String, com.omniplay.app.playback.MovieTracks>()
+
+    /** The audio and subtitles [item] can be played with (subtitle files next to it too). Throws when the file can't be read. */
+    @OptIn(UnstableApi::class)
+    suspend fun movieTracks(context: Context, item: MediaItem): com.omniplay.app.playback.MovieTracks {
+        val key = "${item.id}|${item.sizeBytes}|${item.modifiedAtMillis}"
+        tracksRead[key]?.let { return it }
+        val app = context.applicationContext
+        val settings = settingsRepo.current()
+        val share = item.shareId?.let { id -> settings.networkShares.find { it.id == id } }
+        val folder = item.folderId?.let { id -> settings.localFolders.find { it.id == id } }
+        return coroutineScope {
+            val files = async { com.omniplay.app.playback.SubtitleFinder.list(app, item, share, folder) }
+            val (url, source) = if (share != null) streamOf(item, share) else item.path to DefaultDataSource.Factory(app)
+            val inside = com.omniplay.app.playback.MovieTrackReader.read(app, url, source)
+            inside.copy(subtitles = com.omniplay.app.playback.MovieTrackReader.distinctLabels(inside.subtitles + files.await()))
+        }.also { tracksRead[key] = it }
     }
 
     /**
@@ -811,8 +855,10 @@ class LibraryViewModel : ViewModel() {
      * that opens a video file.
      */
     @OptIn(UnstableApi::class)
-    fun playLocalItem(context: Context, item: MediaItem) {
-        _playback.value = PlaybackRequest(item, item.path, DefaultDataSource.Factory(context.applicationContext), isNetwork = false)
+    fun playLocalItem(context: Context, item: MediaItem, tracks: com.omniplay.app.playback.TrackChoice? = null, startOver: Boolean = false) {
+        _playback.value = PlaybackRequest(
+            item, item.path, DefaultDataSource.Factory(context.applicationContext), isNetwork = false, tracks = tracks, startOver = startOver
+        )
     }
 
     /**
@@ -821,11 +867,11 @@ class LibraryViewModel : ViewModel() {
      */
     fun nextEpisode(item: MediaItem): MediaItem? {
         val ep = com.omniplay.app.ui.components.episodeInfo(item) ?: return null
-        val show = ep.show.lowercase()
+        val show = com.omniplay.app.ui.components.searchKey(ep.show)
         return libraryItems.value.asSequence()
             .filter { it.kind == com.omniplay.app.model.MediaKind.VIDEO }
             .mapNotNull { i -> com.omniplay.app.ui.components.episodeInfo(i)?.let { i to it } }
-            .filter { (_, e) -> e.show.lowercase() == show && (e.season > ep.season || (e.season == ep.season && e.episode > ep.episode)) }
+            .filter { (_, e) -> com.omniplay.app.ui.components.searchKey(e.show) == show && (e.season > ep.season || (e.season == ep.season && e.episode > ep.episode)) }
             .sortedWith(compareBy({ it.second.season }, { it.second.episode }, { if (it.first.sourceType == MediaSourceType.LOCAL) 0 else 1 }))
             .firstOrNull()?.first
     }
@@ -923,7 +969,8 @@ class LibraryViewModel : ViewModel() {
                 tags = tags,
                 artworkUrl = artworkUrl ?: item.artworkUrl,
                 infoFetched = true
-            )
+            ).let { if (sameEpisode(item, it)) it else it.copy(episodeTitle = null) }
+            if (!sameMovie(item, updated)) ServiceLocator.movieInfo.forget(item.id)
             if (item.sourceType == MediaSourceType.LOCAL) {
                 _localItems.value = _localItems.value.map { if (it.id == item.id) updated else it }
             } else {
@@ -931,9 +978,17 @@ class LibraryViewModel : ViewModel() {
                 val share = item.shareId?.let { settingsRepo.shareById(it) }
                 if (share != null) {
                     val relPath = item.path.removePrefix("smb://${share.id}/")
+                    // The descriptions are of the episode and show it was: gone once it's another one.
+                    val described = if (!sameEpisode(item, updated) || !sameShow(item, updated)) null
+                    else runCatching { SmbSidecar.read(share, relPath) }.getOrNull()
                     val merged = MediaMetadata(
+                        overview = described?.overview,
+                        stillUrl = described?.stillUrl,
+                        show = described?.show,
+                        movie = described?.movie?.takeIf { sameMovie(item, updated) },
                         season = s,
                         episode = e,
+                        episodeTitle = updated.episodeTitle,
                         titleEdited = manual,
                         title = updated.title,
                         year = updated.year,
@@ -947,4 +1002,22 @@ class LibraryViewModel : ViewModel() {
             itemCache.save(_localItems.value + _networkItems.value)
         }
     }
+}
+
+/** Neither is an episode, and they have the same title and year: a movie's description still applies. */
+private fun sameMovie(a: MediaItem, b: MediaItem): Boolean {
+    fun key(item: MediaItem) = com.omniplay.app.ui.components.searchKey(item.title.orEmpty()) to item.year?.trim().orEmpty()
+    return com.omniplay.app.ui.components.episodeInfo(a) == null && com.omniplay.app.ui.components.episodeInfo(b) == null && key(a) == key(b)
+}
+
+private fun sameShow(a: MediaItem, b: MediaItem): Boolean {
+    fun show(item: MediaItem) = com.omniplay.app.ui.components.episodeInfo(item)?.let { com.omniplay.app.ui.components.searchKey(it.show) }
+    return show(a) == show(b)
+}
+
+/** Both are the same episode of a show (or neither is an episode): an episode name still applies. */
+private fun sameEpisode(a: MediaItem, b: MediaItem): Boolean {
+    val ea = com.omniplay.app.ui.components.episodeInfo(a)
+    val eb = com.omniplay.app.ui.components.episodeInfo(b)
+    return ea?.season == eb?.season && ea?.episode == eb?.episode
 }

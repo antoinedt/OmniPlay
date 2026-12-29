@@ -7,9 +7,10 @@ import {
   useAudio,
 } from "../lib/audio.js";
 import {
-  episodeCode,
   episodeInfoOf,
+  episodeLabel,
   episodeOf,
+  searchKey,
   type EpisodeInfo,
 } from "../../shared/episodes.js";
 import { artSrc } from "../lib/artwork.js";
@@ -47,15 +48,14 @@ function cleanName(item: MediaItem): { title: string; year?: string } {
 }
 
 export function displayTitle(item: MediaItem): string {
-  // Season/episode set in edit info: "Title · S01E02".
+  // Season/episode set in edit info: "S01E02 · Episode name".
   if (item.season != null && item.episode != null) {
     const e = episodeOf(item);
-    if (e) return `${e.show} · ${episodeCode(e.season, e.episode)}`;
+    if (e) return episodeLabel(item, e);
   }
   if (item.titleEdited && item.title) return item.title;
   const ep = episodeInfo(item);
-  if (ep)
-    return `${ep.show} · S${String(ep.season).padStart(2, "0")}E${String(ep.episode).padStart(2, "0")}`;
+  if (ep) return episodeLabel(item, ep);
   return item.title || cleanName(item).title;
 }
 
@@ -476,8 +476,8 @@ export default function CinemaHome({
     const nextUp: MediaItem[] = [];
     for (const f of finished) {
       const done = episodeInfoOf(f.name);
-      if (!done || doneShows.has(done.show.toLowerCase())) continue;
-      doneShows.add(done.show.toLowerCase());
+      if (!done || doneShows.has(searchKey(done.show))) continue;
+      doneShows.add(searchKey(done.show));
       const fake = { ...videos[0], name: f.name, kind: "video" } as MediaItem;
       const next = videos.length > 0 ? nextEpisode(videos, fake) : null;
       if (next && !inProgress.has(fileKey(next))) nextUp.push(next);
@@ -495,7 +495,7 @@ export default function CinemaHome({
         movies.push(v);
         continue;
       }
-      const key = ep.show.toLowerCase();
+      const key = searchKey(ep.show);
       const prev = shows.get(key);
       if (!prev) shows.set(key, { item: v, count: 1 });
       else {

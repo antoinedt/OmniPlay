@@ -167,7 +167,9 @@ export async function fetchArtworkFromTmdb(
 export async function fetchTvFromTmdb(apiKey: string, show: string, year: string | undefined, signal?: AbortSignal): Promise<TmdbMetadata> {
   if (!apiKey) return {};
   const tv = await searchTmdb<TmdbTvResult>("tv", apiKey, show, year, signal);
-  return tv ? { artworkUrl: tv.poster_path ? `${TMDB_IMAGE_BASE}${tv.poster_path}` : undefined, year: tv.first_air_date?.slice(0, 4) } : {};
+  return tv
+    ? { artworkUrl: tv.poster_path ? `${TMDB_IMAGE_BASE}${tv.poster_path}` : undefined, year: tv.first_air_date?.slice(0, 4) }
+    : {};
 }
 
 export interface AlbumArtMetadata {

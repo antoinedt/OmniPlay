@@ -43,6 +43,10 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
+import androidx.media3.common.Format
+import androidx.media3.common.Player
+import androidx.media3.common.TrackSelectionOverride
+import androidx.media3.common.Tracks
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.common.TrackSelectionParameters
 import androidx.media3.datasource.DataSource
@@ -82,7 +86,11 @@ fun PlayerOverlay(
     findSubtitles: suspend () -> List<ExoMediaItem.SubtitleConfiguration> = { emptyList() },
     /** The next episode, offered (and started after a countdown) when this one ends. */
     nextItem: MediaItem? = null,
-    onPlayNext: (MediaItem) -> Unit = {}
+    onPlayNext: (MediaItem) -> Unit = {},
+    /** Audio and subtitles picked before playing (the movie screen); null = the usual ones. */
+    tracks: com.omniplay.app.playback.TrackChoice? = null,
+    /** From the beginning, whatever position is saved. */
+    startOver: Boolean = false
 ) {
     val context = LocalContext.current
     val diagnostics = remember { PlaybackDiagnostics() }
@@ -117,7 +125,7 @@ fun PlayerOverlay(
     val resume = remember { com.omniplay.app.playback.ResumeStore(context) }
     var resumedAt by remember { mutableStateOf<Long?>(null) }
     LaunchedEffect(player) {
-        val savedPosition = async { resume.load(item) }
+        val savedPosition = async { if (startOver) null else resume.load(item) }
         // Subtitle files are looked for first (they're part of what gets prepared); the subtitle
         // language picked last time is shown again when there is one.
         val subtitles = withTimeoutOrNull(SUBTITLE_WAIT_MS) { findSubtitles() }.orEmpty()
@@ -125,6 +133,7 @@ fun PlayerOverlay(
         if (preferred != null && preferred != "off") {
             player.trackSelectionParameters = player.trackSelectionParameters.buildUpon().setPreferredTextLanguage(preferred).build()
         }
+        if (tracks != null) player.trackSelectionParameters = tracks.prepare(player.trackSelectionParameters)
         player.setMediaItem(ExoMediaItem.Builder().setUri(streamUrl).setSubtitleConfigurations(subtitles).build())
         player.prepare()
         savedPosition.await()?.let { at ->
@@ -158,6 +167,20 @@ fun PlayerOverlay(
         player.addListener(listener)
         onDispose { player.removeListener(listener) }
     }
+    // The tracks picked before playing, as soon as the file's are known (before the listeners
+    // below, which leave a picked track alone).
+    DisposableEffect(player) {
+        var choice = tracks
+        val listener = object : Player.Listener {
+            override fun onTracksChanged(tracks: Tracks) {
+                if (tracks.isEmpty) return
+                choice?.let { player.trackSelectionParameters = it.select(tracks, player.trackSelectionParameters) }
+                choice = null
+            }
+        }
+        player.addListener(listener)
+        onDispose { player.removeListener(listener) }
+    }
     // Subtitles picked (or turned off) in the player's menu: remembered for the next video.
     DisposableEffect(player) {
         val listener = object : androidx.media3.common.Player.Listener {
@@ -170,6 +193,65 @@ fun PlayerOverlay(
                     C.TRACK_TYPE_TEXT in parameters.disabledTrackTypes || parameters.ignoredTextSelectionFlags != 0 ->
                         SubtitleFinder.savePreferredLanguage(context, null)
                 }
+            }
+        }
+        player.addListener(listener)
+        onDispose { player.removeListener(listener) }
+    }
+    // The remembered language picks the file's "default" track in it, often a "Forced" one (signs
+    // and foreign lines only: blank nearly all the time). Full subtitles in that language win, as
+    // on the PC, unless a track was picked in the menu.
+    DisposableEffect(player) {
+        var checked = false
+        val listener = object : Player.Listener {
+            override fun onTracksChanged(tracks: Tracks) {
+                if (checked) return
+                val text = tracks.groups.filter { it.type == C.TRACK_TYPE_TEXT }
+                if (text.isEmpty()) return
+                checked = true
+                val preferred = SubtitleFinder.preferredLanguage(context)?.takeIf { it != "off" } ?: return
+                if (player.trackSelectionParameters.overrides.values.any { it.type == C.TRACK_TYPE_TEXT }) return
+                val shown = text.firstNotNullOfOrNull { g -> (0 until g.length).firstOrNull { g.isTrackSelected(it) }?.let { g.getTrackFormat(it) } }
+                    ?: return
+                if (!isForcedSubtitle(shown)) return
+                val language = shown.language ?: preferred
+                for (g in text) for (i in 0 until g.length) {
+                    val f = g.getTrackFormat(i)
+                    if (g.isTrackSupported(i) && !isForcedSubtitle(f) && sameLanguage(f.language, language)) {
+                        player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
+                            .setOverrideForType(TrackSelectionOverride(g.mediaTrackGroup, i))
+                            .build()
+                        return
+                    }
+                }
+            }
+        }
+        player.addListener(listener)
+        onDispose { player.removeListener(listener) }
+    }
+    // A subtitle track inside the video turned on mid-playback gets nothing until the player has
+    // played through what it had already read ahead (a minute or so of missing lines): the file is
+    // opened again at the same moment instead, so the new track is read from there.
+    DisposableEffect(player) {
+        var shownTrack: String? = null
+        var seenText = false
+        val listener = object : Player.Listener {
+            override fun onTracksChanged(tracks: Tracks) {
+                val text = tracks.groups.filter { it.type == C.TRACK_TYPE_TEXT }
+                if (text.isEmpty()) return // also while it's opened again
+                val now = text.firstNotNullOfOrNull { g ->
+                    (0 until g.length).firstOrNull { g.isTrackSelected(it) }?.let { g.getTrackFormat(it).let { f -> "${f.id}|${f.language}|${f.label}" } }
+                }
+                val before = shownTrack
+                shownTrack = now
+                if (!seenText) {
+                    seenText = true
+                    return
+                }
+                if (now == null || now == before) return
+                val current = player.currentMediaItem ?: return
+                player.setMediaItem(current, player.currentPosition)
+                player.prepare()
             }
         }
         player.addListener(listener)
@@ -259,10 +341,15 @@ fun PlayerOverlay(
                         keepScreenOn = true
                         setControllerVisibilityListener(
                             PlayerView.ControllerVisibilityListener { visibility ->
-                                controlsVisible = visibility == View.VISIBLE
+                                // Fully visible, not just VISIBLE: when the controls auto-hide, the
+                                // buttons fade out first while the controller view stays VISIBLE (only
+                                // its thin progress bar left) for a while, and the ⚙ button must go
+                                // away together with the other buttons.
+                                val shown = visibility == View.VISIBLE && isControllerFullyVisible
+                                controlsVisible = shown
                                 // Straight away too (not only on the next recomposition): focus must not
                                 // stay on a control that just disappeared.
-                                if (visibility != View.VISIBLE && !settingsOpen && !(ended && nextItem != null)) post { requestFocus() }
+                                if (!shown && !settingsOpen && !(ended && nextItem != null)) post { requestFocus() }
                             }
                         )
                         // A TV remote's D-pad only reaches the player's own key handling (play/
@@ -420,4 +507,14 @@ private fun UpNextCard(next: MediaItem, modifier: Modifier, onPlay: () -> Unit) 
             androidx.compose.material3.OutlinedButton(onClick = { cancelled = true }) { Text("Cancel", color = Color.White) }
         }
     }
+}
+
+/** Signs and foreign lines only ("English [Forced]"): flagged so, or named so. */
+private fun isForcedSubtitle(format: Format): Boolean =
+    format.selectionFlags and C.SELECTION_FLAG_FORCED != 0 || format.label?.contains("forced", ignoreCase = true) == true
+
+/** "en", "eng", "en-US"… as one language. */
+private fun sameLanguage(a: String?, b: String?): Boolean {
+    fun base(code: String?) = code?.substringBefore('-')?.lowercase()?.let { java.util.Locale(it).language }
+    return a != null && b != null && base(a) == base(b)
 }

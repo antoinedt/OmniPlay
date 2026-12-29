@@ -4,6 +4,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { registerIpcHandlers } from "./ipc.js";
+import { stopAllEmbeddedSubtitles } from "./subtitles/embeddedSubtitles.js";
 import { registerAudioHandlers } from "./audio/audioIpc.js";
 import { registerSettingsTransfer } from "./settingsTransfer.js";
 import { scanLibraryInBackground } from "./library/libraryScan.js";
@@ -171,3 +172,6 @@ app.whenReady()
 app.on("window-all-closed", () => {
   if (process.platform !== "darwin") app.quit();
 });
+
+// No ffmpeg left reading a video's subtitles after the app is gone.
+app.on("will-quit", () => stopAllEmbeddedSubtitles());
